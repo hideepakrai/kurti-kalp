@@ -20,7 +20,7 @@ export function buildStorefrontCapabilities(mode: StorefrontRuntimeMode): Storef
     cartEnabled: mode !== 'unavailable',
     checkoutQuoteEnabled: mode !== 'unavailable',
     orderLookupEnabled: isDemo, // Proof APIs are wired, but the preserved UI lacks the OTP step and remains gated.
-    selfServeExchangeEnabled: isDemo, // Guided 3-day exchange request shell enabled in demo
+    selfServeExchangeEnabled: mode !== 'unavailable',
     customerAccountsEnabled: isConnected,
     customerAddressesEnabled: isConnected,
     wishlistEnabled: false, // Hidden from primary header; /saved route shows explicit capability notice

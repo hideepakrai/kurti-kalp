@@ -29,7 +29,7 @@ A shopping-first, editorial ethnic and fusion fashion storefront for **GAYRAA** 
 - `/account/addresses` — Saved Address Book capability shell (`connector.listCustomerAddresses`, gated behind `capabilities.customerAddressesEnabled`).
 - `/support` — Jaipur Atelier Client Care (`connector.submitSupportInquiry`), contact details, and prepaid 3-day express shipping inquiry instructions.
 - `/faq` — Frequently Asked Questions & Garment Care Guide.
-- `/exchange/request` — Guided 3-Day Size & Defect Exchange Request shell (`connector.checkExchangeEligibility` & `connector.submitExchangeRequest`) enforcing GAYRAA's policy (size/defect only within 3 days of delivery with Order ID, 1 exchange per product, customer-arranged return shipping to Jaipur, no general refunds).
+- `/exchange/request` — Guided 3-Day Size & Defect Exchange Request. Connected mode uses the signed-in customer's owned orders and order lines (`checkCustomerExchangeEligibility` / `submitCustomerExchangeRequest`); demo mode retains the guest-proof policy flow. Mutations are CSRF-protected and idempotent.
 - `/saved` — Saved Styles / Wishlist capability notice (`connector.listSavedItems`, gated behind `capabilities.wishlistEnabled`).
 
 ## Verification & CI Commands

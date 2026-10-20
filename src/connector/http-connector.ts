@@ -749,6 +749,20 @@ export class HttpStorefrontConnector implements StorefrontConnector {
     return this.requestJson(`/orders/${encodeURIComponent(orderId)}/exchange-requests`, { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(body) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'ExchangeRequest'));
   }
 
+  async checkCustomerExchangeEligibility(input: ExchangeEligibilityInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    const { orderId, ...body } = input;
+    return this.requestJson(`/customer/orders/${encodeURIComponent(orderId)}/exchange-eligibility`, { method: 'POST', body: JSON.stringify(body) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'CustomerExchangeEligibility'));
+  }
+
+  async submitCustomerExchangeRequest(input: ExchangeRequestInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    const { orderId, idempotencyKey, ...body } = input;
+    return this.requestJson(`/customer/orders/${encodeURIComponent(orderId)}/exchange-requests`, { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(body) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'CustomerExchangeRequest'));
+  }
+
+  async getCustomerExchangeRequest(requestId: string, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    return this.requestJson(`/customer/exchange-requests/${encodeURIComponent(requestId)}`, { method: 'GET' }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'CustomerExchangeRequestStatus'));
+  }
+
   async listProductReviews(
     productId: string,
     options?: ConnectorRequestOptions

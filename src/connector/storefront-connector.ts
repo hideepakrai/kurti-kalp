@@ -107,4 +107,7 @@ export interface StorefrontConnector {
   submitCustomerReview?(input: CustomerReviewWrite, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
   checkVerifiedExchangeEligibility?(input: ExchangeEligibilityInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
   submitVerifiedExchangeRequest?(input: ExchangeRequestInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
+  checkCustomerExchangeEligibility?(input: ExchangeEligibilityInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
+  submitCustomerExchangeRequest?(input: ExchangeRequestInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
+  getCustomerExchangeRequest?(requestId: string, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
 }

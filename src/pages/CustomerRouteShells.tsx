@@ -763,8 +763,8 @@ export function FaqRouteShell() {
 }
 
 export function ExchangeRequestRouteShell() {
-  const { capabilities, config, connector } = useStorefront();
-  const [orderId, setOrderId] = useState('GAY-DEMO-1041');
+  const { capabilities, config, connector, runtimeMode } = useStorefront();
+  const [orderId, setOrderId] = useState('');
   const [email, setEmail] = useState('');
   const [reason, setReason] = useState<ExchangeReasonCode>('SIZE_FIT_ISSUE');
   const [requestedSize, setRequestedSize] = useState('M');
@@ -774,6 +774,24 @@ export function ExchangeRequestRouteShell() {
   const [submittedResult, setSubmittedResult] = useState<ExchangeRequestResult | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [ownedOrders, setOwnedOrders] = useState<Array<{ orderId: string; orderReference: string }>>([]);
+  const [ownedLines, setOwnedLines] = useState<Array<{ orderLineId: string; name: string; quantity: number }>>([]);
+  const [selectedLineId, setSelectedLineId] = useState('');
+  const [quantity, setQuantity] = useState(1);
+
+  useEffect(() => {
+    if (!capabilities?.selfServeExchangeEnabled || runtimeMode !== 'connected') return;
+    connector.listCustomerOrders().then((rows) => setOwnedOrders(rows.map((row) => ({ orderId: row.orderId, orderReference: row.orderReference })))).catch((err) => setFormError(isStorefrontError(err) ? err.message : 'Sign in under Account Orders before requesting an exchange.'));
+  }, [capabilities?.selfServeExchangeEnabled, connector, runtimeMode]);
+
+  useEffect(() => {
+    if (runtimeMode !== 'connected' || !orderId) return;
+    connector.getCustomerOrder(orderId).then((order) => {
+      const rows = (order.items || []) as Array<Record<string, unknown>>;
+      const lines = rows.map((line) => ({ orderLineId: String(line.orderLineId || ''), name: String(line.name || line.sku || 'Order item'), quantity: Number(line.quantity || 1) })).filter((line) => line.orderLineId);
+      setOwnedLines(lines); setSelectedLineId(lines[0]?.orderLineId || ''); setQuantity(1);
+    }).catch((err) => setFormError(isStorefrontError(err) ? err.message : 'Unable to load owned order lines.'));
+  }, [connector, orderId, runtimeMode]);
 
   if (!capabilities?.selfServeExchangeEnabled) {
     return (
@@ -795,6 +813,26 @@ export function ExchangeRequestRouteShell() {
         </div>
       </div>
     );
+  }
+
+  if (runtimeMode === 'connected') {
+    const checkOwned = async () => {
+      setFormError(null);
+      try {
+        if (!connector.checkCustomerExchangeEligibility || !selectedLineId) throw new Error('Select an order line.');
+        const result = await connector.checkCustomerExchangeEligibility({ orderId, orderLineId: selectedLineId, quantity, reason: reason === 'SIZE_FIT_ISSUE' ? 'size_issue' : 'defective' });
+        setEligibility(result as unknown as ExchangeEligibilityResult);
+      } catch (err) { setFormError(isStorefrontError(err) ? err.message : 'Unable to check exchange eligibility.'); }
+    };
+    const submitOwned = async (event: React.FormEvent) => {
+      event.preventDefault(); setSubmitting(true); setFormError(null);
+      try {
+        if (!connector.submitCustomerExchangeRequest || !selectedLineId) throw new Error('Select an order line.');
+        const result = await connector.submitCustomerExchangeRequest({ orderId, orderLineId: selectedLineId, quantity, reason: reason === 'SIZE_FIT_ISSUE' ? 'size_issue' : 'defective', note: reason === 'SIZE_FIT_ISSUE' ? `Requested replacement size ${requestedSize}` : undefined, idempotencyKey: `exchange-${globalThis.crypto.randomUUID()}` });
+        setSubmittedResult(result as unknown as ExchangeRequestResult);
+      } catch (err) { setFormError(isStorefrontError(err) ? err.message : 'Unable to submit the exchange request.'); } finally { setSubmitting(false); }
+    };
+    return <div className="mx-auto max-w-3xl px-4 py-10"><Breadcrumbs items={[{ label: 'Home', href: '/' }, { label: 'Exchange Request' }]} /><form onSubmit={submitOwned} className="mt-5 space-y-4 border border-[#D6CFC2] bg-[#FAF8F5] p-6"><h1 className="font-editorial text-3xl font-semibold">Request an exchange</h1><p className="text-sm text-[#524B44]">Choose an order and exact line. Ownership and eligibility are verified by your passwordless customer session.</p><select required value={orderId} onChange={(e) => setOrderId(e.target.value)} className="h-11 w-full border bg-white px-3"><option value="">Select an owned order</option>{ownedOrders.map((order) => <option key={order.orderId} value={order.orderId}>{order.orderReference}</option>)}</select><select required value={selectedLineId} onChange={(e) => setSelectedLineId(e.target.value)} className="h-11 w-full border bg-white px-3"><option value="">Select an order line</option>{ownedLines.map((line) => <option key={line.orderLineId} value={line.orderLineId}>{line.name} · purchased {line.quantity}</option>)}</select><input type="number" min={1} max={ownedLines.find((line) => line.orderLineId === selectedLineId)?.quantity || 1} value={quantity} onChange={(e) => setQuantity(Number(e.target.value))} className="h-11 w-full border bg-white px-3" aria-label="Exchange quantity" /><select value={reason} onChange={(e) => setReason(e.target.value as ExchangeReasonCode)} className="h-11 w-full border bg-white px-3"><option value="SIZE_FIT_ISSUE">Size issue</option><option value="DEFECTIVE_OR_DAMAGED_ITEM">Defective or damaged</option></select><div className="flex gap-3"><button type="button" onClick={() => void checkOwned()} className="h-11 border px-4 text-xs font-semibold uppercase">Check eligibility</button><button disabled={submitting || !eligibility} className="h-11 bg-[#161311] px-5 text-xs font-semibold text-white uppercase disabled:opacity-50">{submitting ? 'Submitting…' : 'Submit request'}</button></div>{eligibility && <p className="text-sm">{String((eligibility as unknown as Record<string, unknown>).message || 'Eligibility checked.')}</p>}{submittedResult && <p className="text-sm font-semibold text-[#165B38]">Exchange request received.</p>}{formError && <p role="alert" className="text-sm text-[#961B1E]">{formError}</p>}</form></div>;
   }
 
   const handleCheckEligibility = async () => {

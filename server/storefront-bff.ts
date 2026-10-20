@@ -548,6 +548,9 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
   router.post('/customer/saved', customerMutation('POST', () => '/customer/saved-items', true));
   router.delete('/customer/saved/:savedItemId', customerMutation('DELETE', (req) => `/customer/saved-items/${encodeURIComponent(req.params.savedItemId)}`, false, true));
   router.post('/customer/reviews', customerMutation('POST', () => '/customer/reviews', true));
+  router.post('/customer/orders/:orderId/exchange-eligibility', customerMutation('POST', (req) => `/customer/orders/${encodeURIComponent(req.params.orderId)}/exchange-eligibility`));
+  router.post('/customer/orders/:orderId/exchange-requests', customerMutation('POST', (req) => `/customer/orders/${encodeURIComponent(req.params.orderId)}/exchange-requests`, true));
+  router.get('/customer/exchange-requests/:requestId', customerRead((req) => `/customer/exchange-requests/${encodeURIComponent(req.params.requestId)}`));
 
   // Catch-all for unknown /api/storefront/v1/* endpoints
   router.use((req, res) => {

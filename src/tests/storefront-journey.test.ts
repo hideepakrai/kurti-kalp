@@ -100,8 +100,8 @@ async function runTests() {
     connectedCaps.cartEnabled === true &&
       connectedCaps.checkoutQuoteEnabled === true &&
       connectedCaps.customerAccountsEnabled === true &&
-      connectedCaps.selfServeExchangeEnabled === false,
-    'Connected mode enables revision-safe cart, checkout, and OTP accounts while keeping legacy exchange UI visibly gated'
+      connectedCaps.selfServeExchangeEnabled === true,
+    'Connected mode enables revision-safe cart, checkout, OTP accounts, and owned-line exchange flow'
   );
   assert(
     unavailableCaps.mode === 'unavailable' &&
@@ -367,6 +367,10 @@ async function runTests() {
     }
     if (url.endsWith('/customer/session')) return json({ data: { authenticated: true, email: 'buyer@example.com', expiresAt: '2026-10-28T00:00:00Z' } });
     if (url.endsWith('/customer/orders')) return json({ data: [{ id: 'order-1', orderReference: 'GAY-1' }] });
+    if (url.endsWith('/customer/orders/order-1/exchange-eligibility')) return json({ data: { eligible: true, code: 'eligible', message: 'Eligible' } });
+    if (url.endsWith('/customer/orders/order-1/exchange-requests')) return json({ data: { id: 'customer-exchange-1', status: 'requested' } }, 201);
+    if (url.endsWith('/customer/exchange-requests/customer-exchange-1')) return json({ data: { id: 'customer-exchange-1', status: 'requested' } });
+    if (url.endsWith('/customer/orders/order-1')) return json({ data: { id: 'order-1', orderReference: 'GAY-1', items: [{ orderLineId: 'line-1', name: 'Live Kurta', quantity: 1 }] } });
     if (url.endsWith('/customer/addresses')) return json({ data: [{ id: 'address-1', label: 'Home', isDefault: true }] });
     if (url.endsWith('/customer/saved-items')) return json({ data: [{ id: 'saved-1', productId: 'p1', createdAt: '2026-10-21T00:00:00Z' }] });
     if (url.includes('/products/p1/reviews')) return json({ data: { productId: 'p1', aggregate: { count: 1, average: 5 }, items: [{ id: 'review-1', displayName: 'A', rating: 5, body: 'Excellent', verifiedPurchase: true, publishedAt: '2026-10-21T00:00:00Z' }] } });
@@ -425,6 +429,15 @@ async function runTests() {
     const customerCookie = `${sessionCookie}; ${csrfCookie}`;
     const customerOrders = await fetch(`${adapterOrigin}/api/storefront/v1/customer/orders`, { headers: { cookie: customerCookie } });
     assert(customerOrders.status === 200 && (await customerOrders.json() as unknown[]).length === 1, 'BFF forwards authenticated customer order reads');
+    const customerEligibility = await fetch(`${adapterOrigin}/api/storefront/v1/customer/orders/order-1/exchange-eligibility`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: customerCookie }, body: JSON.stringify({ orderLineId: 'line-1', quantity: 1, reason: 'size_issue' }) });
+    assert(customerEligibility.status === 200, 'BFF authorizes owned-line eligibility with server-held customer session');
+    const customerExchange = await fetch(`${adapterOrigin}/api/storefront/v1/customer/orders/order-1/exchange-requests`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: customerCookie, 'idempotency-key': 'customer-exchange-1' }, body: JSON.stringify({ orderLineId: 'line-1', quantity: 1, reason: 'size_issue' }) });
+    assert(customerExchange.status === 201, 'BFF forwards CSRF-bound idempotent customer exchange request');
+    const customerExchangeCall = upstreamCalls.find((call) => call.url.endsWith('/customer/orders/order-1/exchange-requests'));
+    const customerExchangeHeaders = customerExchangeCall?.init?.headers as Record<string, string>;
+    assert(customerExchangeHeaders['X-CSRF-Token'] === 'upstream-csrf' && customerExchangeHeaders['Idempotency-Key'] === 'customer-exchange-1', 'BFF restores upstream CSRF and preserves customer exchange idempotency');
+    const customerExchangeStatus = await fetch(`${adapterOrigin}/api/storefront/v1/customer/exchange-requests/customer-exchange-1`, { headers: { cookie: customerCookie } });
+    assert(customerExchangeStatus.status === 200 && (await customerExchangeStatus.json() as { status: string }).status === 'requested', 'BFF returns customer-session-authorized exchange status');
     const reviewsResponse = await fetch(`${adapterOrigin}/api/storefront/v1/products/p1/reviews`);
     const mappedReviews = await reviewsResponse.json() as { isDemoFixture: boolean; reviews: unknown[] };
     assert(mappedReviews.isDemoFixture === false && mappedReviews.reviews.length === 1, 'BFF maps public review envelopes without demo fallback');

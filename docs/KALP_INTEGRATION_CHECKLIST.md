@@ -3,7 +3,7 @@
 **Current Milestone Status:**
 - **Stage A Frontend Prototype & Production-Ready Shell:** Implemented
 - **Same-Origin Storefront BFF (`/api/storefront/v1/*`):** Implemented with strict tenant, credential, proof, session, CSRF, and idempotency boundaries.
-- **Live Kalp Integration:** Partial Stage B — catalog, typed public home content, revision-safe cart, checksum-bound checkout/order creation, public reviews, guest proof, customer session/data mutations, support, and exchange contracts are mapped.
+- **Live Kalp Integration:** Stage B application wiring complete — catalog, typed public home content, revision-safe cart, checksum-bound checkout/order creation, public reviews, guest proof, customer session/data mutations, support, and customer-authorized exchanges are mapped. Live acceptance still depends on deployment configuration and upstream health.
 
 ---
 
@@ -31,13 +31,13 @@
 | Checkout | `getCheckoutQuote()` / `createOrder()` | `POST /api/storefront/v1/checkout/quote`, `/orders` | Minor-unit quote, expiry, idempotency | Full details collected before quoting; checksum remains encrypted in BFF cookie; order mutation is idempotent |
 | Order Lookup | `lookupOrder()` | `POST /api/storefront/v1/orders/lookup` | Demo order reference lookup | `503 UPSTREAM_UNAVAILABLE` |
 | Support | `submitSupportInquiry()` | `POST /api/storefront/v1/support/inquiries` | Labelled demo inquiry record | Mapped; order-linked requests consume server-held proof and require idempotency |
-| 3-Day Exchange | precise optional proof methods | `/api/storefront/v1/orders/:id/exchange-*` | Enforces demo policy | Mapped; legacy UI routes stay unavailable because they omit order-line ID and quantity |
+| 3-Day Exchange | guest-proof methods plus customer eligibility/request methods | `/api/storefront/v1/orders/:id/exchange-*`, `/customer/orders/:id/exchange-*` | Enforces demo policy | Signed-in customers select an owned order line and quantity; BFF restores server-held session/CSRF and preserves idempotency. Guest proof remains available and unchanged |
 | Customer Auth | OTP/session, orders, addresses, saved-item methods | `/api/storefront/v1/customer/*` | Honest unauthenticated state | Email challenge, six-digit verification, session-backed order history, and address reads are connected |
 | Reviews | `listProductReviews()` plus optional verified submit | `GET /api/storefront/v1/products/:id/reviews`, `POST /customer/reviews` | Labelled demo review fixtures | Public reads and verified submissions mapped |
 
-## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
+## 3. Deployment Acceptance Steps
 
 1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`, and a dedicated `KALP_BFF_COOKIE_SECRET`) on the BFF host.
-2. Decide whether customer-session exchange authorization should be added upstream or whether the exchange screen must repeat the guest proof challenge. Current exchange endpoints accept only an order bearer proof, so a signed-in customer session cannot safely authorize the mutation by itself.
-3. After that authorization decision, add order-line and quantity selection before enabling the legacy exchange UI.
-4. Flip `liveKalpConnected: true` only after live upstream health checks pass for the capabilities being advertised.
+2. Configure live tenant catalog/content, exchange policy, email delivery, shipping, and payment providers.
+3. Exercise catalog, cart, checkout, OTP/customer data, guest proof, support, reviews, and both guest/customer exchange paths against the deployed tenant.
+4. Flip `liveKalpConnected: true` only after live upstream health checks pass for every capability being advertised.
