@@ -246,7 +246,41 @@ export function OrderLookupRouteShell() {
 }
 
 export function AccountOrdersRouteShell({ orderId }: { orderId?: string }) {
-  const { capabilities } = useStorefront();
+  const { capabilities, connector } = useStorefront();
+  const [email, setEmail] = useState('');
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [authenticated, setAuthenticated] = useState(false);
+  const [orders, setOrders] = useState<Array<{ orderId: string; orderReference: string; orderStatus: string }>>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const loadOrders = async () => {
+    const rows = await connector.listCustomerOrders();
+    setOrders(rows.map((row) => ({ orderId: row.orderId, orderReference: row.orderReference, orderStatus: row.orderStatus })));
+    setAuthenticated(true);
+  };
+
+  useEffect(() => {
+    if (!capabilities?.customerAccountsEnabled) return;
+    connector.getCustomerSession().then(loadOrders).catch(() => setAuthenticated(false));
+  }, [capabilities?.customerAccountsEnabled, connector]);
+
+  const requestCode = async (event: React.FormEvent) => {
+    event.preventDefault(); setBusy(true); setError(null);
+    try {
+      if (!connector.requestCustomerSessionChallenge) throw new Error('Customer sign-in is unavailable.');
+      const result = await connector.requestCustomerSessionChallenge(email); setChallengeId(result.challengeId);
+    } catch (err) { setError(isStorefrontError(err) ? err.message : 'Unable to send the sign-in code.'); } finally { setBusy(false); }
+  };
+
+  const verifyCode = async (event: React.FormEvent) => {
+    event.preventDefault(); setBusy(true); setError(null);
+    try {
+      if (!challengeId || !connector.verifyCustomerSessionChallenge) throw new Error('Customer sign-in is unavailable.');
+      await connector.verifyCustomerSessionChallenge({ challengeId, code }); await loadOrders();
+    } catch (err) { setError(isStorefrontError(err) ? err.message : 'The code could not be verified.'); } finally { setBusy(false); }
+  };
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
@@ -262,35 +296,19 @@ export function AccountOrdersRouteShell({ orderId }: { orderId?: string }) {
         <div className="flex items-start gap-3.5">
           <Lock className="mt-1 h-6 w-6 shrink-0 text-[#7A1C1D]" aria-hidden="true" />
           <div>
-            <p className="text-[11px] font-semibold tracking-[0.2em] text-[#7A1C1D] uppercase">
-              CAPABILITY GATED ({capabilities?.customerAccountsEnabled ? 'ENABLED' : 'DISABLED'})
-            </p>
+            <p className="text-[11px] font-semibold tracking-[0.2em] text-[#7A1C1D] uppercase">PASSWORDLESS CUSTOMER ACCESS</p>
             <h1 className="mt-1 font-editorial text-3xl font-semibold text-[#161311]">
-              {orderId
-                ? `Customer Account Order #${orderId} Unavailable`
-                : 'Customer Account Portal Is Not Enabled'}
+              {orderId ? `Order ${orderId}` : 'Your GAYRAA Orders'}
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#524B44]">
-              GAYRAA is a shopping-first storefront and does not require customer login to browse or
-              place orders. Authenticated account history (<code>/account/orders</code>) remains
-              disabled until Kalp Customer OTP Session Auth is provisioned in Stage B.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => navigateTo('/order-lookup')}
-                className="h-11 bg-[#161311] px-5 text-xs font-semibold tracking-wider text-[#F4F1EA] uppercase hover:bg-[#7A1C1D]"
-              >
-                Use Guest Order Reference Lookup
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateTo('/support')}
-                className="h-11 border border-[#D6CFC2] bg-[#F4F1EA] px-5 text-xs font-semibold tracking-wider text-[#161311] uppercase hover:border-[#161311]"
-              >
-                Contact Jaipur Client Care
-              </button>
-            </div>
+            {!capabilities?.customerAccountsEnabled ? <p className="mt-2 text-sm text-[#524B44]">Customer sign-in is currently unavailable.</p> : !authenticated ? (
+              <form onSubmit={challengeId ? verifyCode : requestCode} className="mt-5 space-y-3">
+                {!challengeId ? <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email used for your order" className="h-11 w-full border border-[#D6CFC2] bg-white px-3 text-sm" /> : <input inputMode="numeric" pattern="[0-9]{6}" required value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" className="h-11 w-full border border-[#D6CFC2] bg-white px-3 font-mono text-sm" />}
+                <button disabled={busy} className="h-11 bg-[#161311] px-5 text-xs font-semibold text-white uppercase disabled:opacity-60">{busy ? 'Please wait…' : challengeId ? 'Verify code' : 'Email me a code'}</button>
+                {error && <p role="alert" className="text-xs text-[#961B1E]">{error}</p>}
+              </form>
+            ) : (
+              <ul className="mt-5 space-y-3">{orders.map((order) => <li key={order.orderId} className="border border-[#D6CFC2] bg-white p-4"><strong>{order.orderReference}</strong><span className="ml-3 text-xs uppercase text-[#524B44]">{order.orderStatus}</span></li>)}</ul>
+            )}
           </div>
         </div>
       </div>

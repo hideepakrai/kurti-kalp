@@ -21,8 +21,8 @@ export function buildStorefrontCapabilities(mode: StorefrontRuntimeMode): Storef
     checkoutQuoteEnabled: isDemo,
     orderLookupEnabled: isDemo, // Proof APIs are wired, but the preserved UI lacks the OTP step and remains gated.
     selfServeExchangeEnabled: isDemo, // Guided 3-day exchange request shell enabled in demo
-    customerAccountsEnabled: false, // No mandatory registration or heavy account dashboard
-    customerAddressesEnabled: false, // Gated until Kalp customer profile API is mapped
+    customerAccountsEnabled: isConnected,
+    customerAddressesEnabled: isConnected,
     wishlistEnabled: false, // Hidden from primary header; /saved route shows explicit capability notice
     productReviewsEnabled: mode !== 'unavailable', // Public read contract is mapped in connected mode.
     supportedHeroVariants: ['layered-typographic', 'split-editorial'],

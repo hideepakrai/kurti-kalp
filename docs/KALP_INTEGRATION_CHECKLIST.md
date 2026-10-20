@@ -32,7 +32,7 @@
 | Order Lookup | `lookupOrder()` | `POST /api/storefront/v1/orders/lookup` | Demo order reference lookup | `503 UPSTREAM_UNAVAILABLE` |
 | Support | `submitSupportInquiry()` | `POST /api/storefront/v1/support/inquiries` | Labelled demo inquiry record | Mapped; order-linked requests consume server-held proof and require idempotency |
 | 3-Day Exchange | precise optional proof methods | `/api/storefront/v1/orders/:id/exchange-*` | Enforces demo policy | Mapped; legacy UI routes stay unavailable because they omit order-line ID and quantity |
-| Customer Auth | OTP/session, orders, addresses, saved-item methods | `/api/storefront/v1/customer/*` | Honest unauthenticated / capability-gated state | Mapped at adapter level; UI gate remains closed pending OTP screens |
+| Customer Auth | OTP/session, orders, addresses, saved-item methods | `/api/storefront/v1/customer/*` | Honest unauthenticated state | Email challenge, six-digit verification, session-backed order history, and address reads are connected |
 | Reviews | `listProductReviews()` plus optional verified submit | `GET /api/storefront/v1/products/:id/reviews`, `POST /customer/reviews` | Labelled demo review fixtures | Public reads and verified submissions mapped |
 
 ## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
@@ -40,5 +40,5 @@
 1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`, and a dedicated `KALP_BFF_COOKIE_SECRET`) on the BFF host.
 2. Reconcile checkout quote timing. `/commerce/checkout/quotes` requires email, phone, recipient name, and full address, while the preserved UI requests a quote before those fields are complete. The upstream order request also requires `quoteChecksum`, which must remain server-authoritative.
 3. Publish a storefront-compatible typed home manifest, or define an approved deterministic mapping. `/publishing/public/{tenant}/site` currently returns generic `kind` blocks whose required fields do not match `PageManifest` sections (notably media and CTA variants).
-4. Add OTP challenge/verification screens before enabling connected customer-account capabilities. Add order line and quantity selection before enabling the legacy exchange UI.
+4. Add order line and quantity selection before enabling the legacy exchange UI.
 5. Flip `liveKalpConnected: true` only after live upstream health checks pass for the capabilities being advertised.

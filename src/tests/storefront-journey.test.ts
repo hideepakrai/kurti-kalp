@@ -99,9 +99,9 @@ async function runTests() {
   assert(
     connectedCaps.cartEnabled === true &&
       connectedCaps.checkoutQuoteEnabled === false &&
-      connectedCaps.customerAccountsEnabled === false &&
+      connectedCaps.customerAccountsEnabled === true &&
       connectedCaps.selfServeExchangeEnabled === false,
-    'Connected mode enables revision-safe cart while keeping checkout, OTP account, and legacy exchange UI visibly gated'
+    'Connected mode enables revision-safe cart and OTP accounts while keeping checkout and legacy exchange UI visibly gated'
   );
   assert(
     unavailableCaps.mode === 'unavailable' &&
@@ -608,6 +608,14 @@ async function runTests() {
   assert(
     customerSession.authenticated === false && customerSession.sessionStatus === 'UNAUTHENTICATED',
     'getCustomerSession honestly reports unauthenticated state without fake login'
+  );
+  const customerShellSource = fs.readFileSync(path.resolve(__dirname, '../pages/CustomerRouteShells.tsx'), 'utf8');
+  assert(
+    customerShellSource.includes('requestCustomerSessionChallenge(email)') &&
+      customerShellSource.includes('verifyCustomerSessionChallenge({ challengeId, code })') &&
+      customerShellSource.includes('inputMode="numeric"') &&
+      customerShellSource.includes('pattern="[0-9]{6}"'),
+    'Connected account shell wires email challenge and validated six-digit OTP verification without browser tokens'
   );
   console.log('✓ 5. End-to-End customer journeys, customer care adapters & dynamic merchandising tests passed');
 
