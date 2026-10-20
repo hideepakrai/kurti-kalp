@@ -15,6 +15,17 @@ export interface GuestOrderLookupInput {
   emailOrPhone?: string;
 }
 
+export interface OrderLookupChallenge {
+  accepted: boolean;
+  challengeId: string;
+  expiresIn: number;
+}
+
+export interface OrderLookupVerification {
+  orderId: string;
+  expiresAt: string;
+}
+
 export interface SupportInquiryInput {
   fullName: string;
   email: string;

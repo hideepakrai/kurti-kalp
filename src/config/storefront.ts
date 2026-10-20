@@ -17,9 +17,9 @@ export function buildStorefrontCapabilities(mode: StorefrontRuntimeMode): Storef
     mode,
     liveKalpConnected: false, // Honest: Remains false until actual Kalp upstream responds
     searchEnabled: mode !== 'unavailable',
-    cartEnabled: mode !== 'unavailable',
-    checkoutQuoteEnabled: mode !== 'unavailable',
-    orderLookupEnabled: isDemo, // Enabled in demo mode for order reference lookup; gated in connected until upstream ready
+    cartEnabled: isDemo, // Connected cart stays visibly gated until its upstream adapter is implemented.
+    checkoutQuoteEnabled: isDemo,
+    orderLookupEnabled: isDemo, // Proof APIs are wired, but the preserved UI lacks the OTP step and remains gated.
     selfServeExchangeEnabled: isDemo, // Guided 3-day exchange request shell enabled in demo
     customerAccountsEnabled: false, // No mandatory registration or heavy account dashboard
     customerAddressesEnabled: false, // Gated until Kalp customer profile API is mapped

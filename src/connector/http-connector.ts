@@ -46,6 +46,8 @@ import {
   ExchangeEligibilityResult,
   ExchangeRequestResult,
   GuestOrderLookupInput,
+  OrderLookupChallenge,
+  OrderLookupVerification,
   ProductReviewsResult,
   SavedItemsResult,
   SubmitExchangeRequestInput,
@@ -578,6 +580,18 @@ export class HttpStorefrontConnector implements StorefrontConnector {
       options,
       (data) => this.assertObject<OrderResult>(data, 'OrderResult')
     );
+  }
+
+  async requestOrderLookupChallenge(input: GuestOrderLookupInput, options?: ConnectorRequestOptions): Promise<OrderLookupChallenge> {
+    return this.requestJson('/orders/lookup/challenges', { method: 'POST', body: JSON.stringify({ orderReference: input.orderReference, email: input.emailOrPhone || '' }) }, options, (data) => this.assertObject<OrderLookupChallenge>(data, 'OrderLookupChallenge'));
+  }
+
+  async verifyOrderLookupChallenge(input: { challengeId: string; code: string }, options?: ConnectorRequestOptions): Promise<OrderLookupVerification> {
+    return this.requestJson('/orders/lookup/verifications', { method: 'POST', body: JSON.stringify(input) }, options, (data) => this.assertObject<OrderLookupVerification>(data, 'OrderLookupVerification'));
+  }
+
+  async getVerifiedGuestOrder(orderId: string, options?: ConnectorRequestOptions): Promise<OrderResult> {
+    return this.requestJson(`/orders/${encodeURIComponent(orderId)}`, { method: 'GET' }, options, (data) => this.assertObject<OrderResult>(data, 'OrderResult'));
   }
 
   async submitSupportInquiry(

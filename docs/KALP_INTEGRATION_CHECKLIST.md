@@ -3,7 +3,7 @@
 **Current Milestone Status:**
 - **Stage A Frontend Prototype & Production-Ready Shell:** Implemented
 - **Same-Origin Storefront BFF (`/api/storefront/v1/*`):** Implemented (upstream Kalp stub returns honest `503 UPSTREAM_UNAVAILABLE`)
-- **Live Kalp Integration:** Pending Stage B upstream contract
+- **Live Kalp Integration:** Partial Stage B — catalog reads and proof-based guest order lookup adapter are implemented; cart, checkout, customer accounts, writes, and homepage CMS remain explicitly unavailable.
 
 ---
 
@@ -38,6 +38,6 @@
 ## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
 
 1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`) on the BFF host.
-2. Replace `respondUpstreamUnavailable` in `server/storefront-bff.ts` with authenticated server-to-server calls to Kalp Business Core.
-3. Map Kalp catalog, cart, checkout quote, order, and customer-care payloads to the domain contracts in `src/domain/*.ts`.
+2. Extend the existing server-to-server adapter beyond catalog and proof-based order lookup; do not replace unavailable responses until each contract is verified.
+3. Map cart, checkout quote, customer account, and remaining customer-care payloads to the domain contracts in `src/domain/*.ts`.
 4. Flip `liveKalpConnected: true` in `server/storefront-bff.ts` only after live upstream health checks pass.

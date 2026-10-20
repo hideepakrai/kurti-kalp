@@ -24,6 +24,8 @@ import {
   ExchangeEligibilityResult,
   ExchangeRequestResult,
   GuestOrderLookupInput,
+  OrderLookupChallenge,
+  OrderLookupVerification,
   ProductReviewsResult,
   SavedItemsResult,
   SubmitExchangeRequestInput,
@@ -62,6 +64,9 @@ export interface StorefrontConnector {
 
   // Guest Order Lookup & Support
   lookupOrder(input: GuestOrderLookupInput, options?: ConnectorRequestOptions): Promise<OrderResult>;
+  requestOrderLookupChallenge?(input: GuestOrderLookupInput, options?: ConnectorRequestOptions): Promise<OrderLookupChallenge>;
+  verifyOrderLookupChallenge?(input: { challengeId: string; code: string }, options?: ConnectorRequestOptions): Promise<OrderLookupVerification>;
+  getVerifiedGuestOrder?(orderId: string, options?: ConnectorRequestOptions): Promise<OrderResult>;
   submitSupportInquiry(
     input: SupportInquiryInput,
     options?: ConnectorRequestOptions

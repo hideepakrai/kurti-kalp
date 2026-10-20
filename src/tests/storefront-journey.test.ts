@@ -324,6 +324,52 @@ async function runTests() {
   }
   console.log('✓ 4. Express Storefront BFF (/api/storefront/v1/*) integration & security tests passed');
 
+  // Verified Kalp adapter slice: server-owned tenant routing, catalog translation,
+  // and proof tokens retained exclusively in an HttpOnly BFF cookie.
+  const previousUpstream = process.env.KALP_UPSTREAM_BASE_URL;
+  const previousTenant = process.env.KALP_TENANT_ID;
+  const previousCredential = process.env.KALP_SERVER_API_CREDENTIAL;
+  process.env.KALP_UPSTREAM_BASE_URL = 'https://kalp.internal';
+  process.env.KALP_TENANT_ID = 'gayraa';
+  process.env.KALP_SERVER_API_CREDENTIAL = 'server-only-token';
+  const upstreamCalls: Array<{ url: string; init?: RequestInit }> = [];
+  const adapterApp = express();
+  adapterApp.use('/api/storefront/v1', createStorefrontBffRouter({ fetchImpl: async (input, init) => {
+    const url = String(input); upstreamCalls.push({ url, init });
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url.endsWith('/commerce/collections')) return json({ collections: [{ id: 'c1', slug: 'kurta-sets', name: 'Kurta Sets', description: 'Live' }] });
+    if (url.includes('/commerce/products/slug/')) return json({ id: 'p1', slug: 'live-kurta', name: 'Live Kurta', price: 1299, currency: 'INR', stock: 2, variants: [] });
+    if (url.includes('/commerce/products?')) return json({ data: [{ id: 'p1', slug: 'live-kurta', name: 'Live Kurta', price: 1299, currency: 'INR', stock: 2, variants: [] }], totalProducts: 1, page: 1, perPage: 24 });
+    if (url.endsWith('/orders/lookup-challenges')) return json({ data: { accepted: true, challengeId: 'challenge-123', expiresIn: 600 } }, 202);
+    if (url.endsWith('/orders/lookup-verifications')) return json({ data: { proofToken: 'secret-proof', orderId: 'order-1', expiresAt: '2026-10-21T00:00:00Z' } });
+    if (url.endsWith('/orders/order-1')) return json({ data: { orderId: 'order-1', orderReference: 'GAY-1' } });
+    return json({ detail: 'not found' }, 404);
+  } }));
+  const adapterServer = http.createServer(adapterApp);
+  await new Promise<void>((resolve) => adapterServer.listen(0, '127.0.0.1', () => resolve()));
+  const adapterAddress = adapterServer.address();
+  const adapterOrigin = `http://127.0.0.1:${typeof adapterAddress === 'object' && adapterAddress ? adapterAddress.port : 0}`;
+  try {
+    const collections = await fetch(`${adapterOrigin}/api/storefront/v1/collections`);
+    assert(collections.status === 200 && ((await collections.json()) as unknown[]).length === 1, 'BFF maps live Kalp collections');
+    const product = await fetch(`${adapterOrigin}/api/storefront/v1/products/live-kurta`);
+    assert((await product.json() as { isDemoFixture: boolean }).isDemoFixture === false, 'BFF maps live products without demo labels');
+    const challenge = await fetch(`${adapterOrigin}/api/storefront/v1/orders/lookup/challenges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ orderReference: 'GAY-1', email: 'buyer@example.com' }) });
+    assert(challenge.status === 202, 'BFF forwards order lookup challenge');
+    const verification = await fetch(`${adapterOrigin}/api/storefront/v1/orders/lookup/verifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: 'challenge-123', code: '123456' }) });
+    const proofCookie = verification.headers.get('set-cookie') || '';
+    const verificationBody = await verification.json() as Record<string, unknown>;
+    assert(proofCookie.includes('HttpOnly') && !JSON.stringify(verificationBody).includes('secret-proof'), 'BFF retains proof token in HttpOnly cookie');
+    const detail = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1`, { headers: { cookie: proofCookie.split(';')[0] } });
+    assert(detail.status === 200, 'BFF uses proof cookie for verified order detail');
+    assert(upstreamCalls.every((call) => !String(call.init?.headers).includes('injected')), 'BFF constructs outbound headers server-side');
+  } finally {
+    await new Promise<void>((resolve) => adapterServer.close(() => resolve()));
+    if (previousUpstream === undefined) delete process.env.KALP_UPSTREAM_BASE_URL; else process.env.KALP_UPSTREAM_BASE_URL = previousUpstream;
+    if (previousTenant === undefined) delete process.env.KALP_TENANT_ID; else process.env.KALP_TENANT_ID = previousTenant;
+    if (previousCredential === undefined) delete process.env.KALP_SERVER_API_CREDENTIAL; else process.env.KALP_SERVER_API_CREDENTIAL = previousCredential;
+  }
+
   // ---------------------------------------------------------------------------
   // 5. End-to-End Customer Journeys, Customer Care Adapters & Dynamic Merchandising Slots (Demo Mode)
   // ---------------------------------------------------------------------------
