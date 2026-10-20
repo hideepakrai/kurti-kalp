@@ -343,6 +343,20 @@ async function runTests() {
     if (url.endsWith('/orders/lookup-challenges')) return json({ data: { accepted: true, challengeId: 'challenge-123', expiresIn: 600 } }, 202);
     if (url.endsWith('/orders/lookup-verifications')) return json({ data: { proofToken: 'secret-proof', orderId: 'order-1', expiresAt: '2026-10-21T00:00:00Z' } });
     if (url.endsWith('/orders/order-1')) return json({ data: { orderId: 'order-1', orderReference: 'GAY-1' } });
+    if (url.endsWith('/customer/session-challenges')) return json({ data: { accepted: true, challengeId: 'customer-challenge', expiresIn: 600 } }, 202);
+    if (url.endsWith('/customer/session-verifications')) {
+      const headers = new Headers({ 'content-type': 'application/json' });
+      headers.append('set-cookie', 'kalp_customer_session_hash=upstream-session; Path=/storefront/v1/gayraa; HttpOnly; Secure; SameSite=Strict');
+      headers.append('set-cookie', 'kalp_customer_csrf_hash=upstream-csrf; Path=/storefront/v1/gayraa; Secure; SameSite=Strict');
+      return new Response(JSON.stringify({ data: { authenticated: true, expiresAt: '2026-10-28T00:00:00Z' } }), { status: 200, headers });
+    }
+    if (url.endsWith('/customer/session')) return json({ data: { authenticated: true, email: 'buyer@example.com', expiresAt: '2026-10-28T00:00:00Z' } });
+    if (url.endsWith('/customer/orders')) return json({ data: [{ id: 'order-1', orderReference: 'GAY-1' }] });
+    if (url.endsWith('/customer/addresses')) return json({ data: [{ id: 'address-1', label: 'Home', isDefault: true }] });
+    if (url.endsWith('/customer/saved-items')) return json({ data: [{ id: 'saved-1', productId: 'p1', createdAt: '2026-10-21T00:00:00Z' }] });
+    if (url.includes('/products/p1/reviews')) return json({ data: { productId: 'p1', aggregate: { count: 1, average: 5 }, items: [{ id: 'review-1', displayName: 'A', rating: 5, body: 'Excellent', verifiedPurchase: true, publishedAt: '2026-10-21T00:00:00Z' }] } });
+    if (url.endsWith('/orders/order-1/exchange-eligibility')) return json({ data: { eligible: true, code: 'eligible' } });
+    if (url.endsWith('/orders/order-1/exchange-requests')) return json({ data: { id: 'exchange-1', status: 'requested' } }, 201);
     return json({ detail: 'not found' }, 404);
   } }));
   const adapterServer = http.createServer(adapterApp);
@@ -360,8 +374,28 @@ async function runTests() {
     const proofCookie = verification.headers.get('set-cookie') || '';
     const verificationBody = await verification.json() as Record<string, unknown>;
     assert(proofCookie.includes('HttpOnly') && !JSON.stringify(verificationBody).includes('secret-proof'), 'BFF retains proof token in HttpOnly cookie');
-    const detail = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1`, { headers: { cookie: proofCookie.split(';')[0] } });
+    const proofCookiePair = proofCookie.match(/gayraa_order_proof=[^;]+/)?.[0] || '';
+    const detail = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1`, { headers: { cookie: proofCookiePair } });
     assert(detail.status === 200, 'BFF uses proof cookie for verified order detail');
+    const customerChallenge = await fetch(`${adapterOrigin}/api/storefront/v1/customer/session/challenges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'buyer@example.com' }) });
+    assert(customerChallenge.status === 202, 'BFF forwards customer session challenge');
+    const customerVerification = await fetch(`${adapterOrigin}/api/storefront/v1/customer/session/verifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: 'customer-challenge', code: '123456' }) });
+    const customerSetCookie = customerVerification.headers.get('set-cookie') || '';
+    assert(customerSetCookie.includes('gayraa_customer_session=') && customerSetCookie.includes('gayraa_customer_csrf=') && !customerSetCookie.includes('upstream-session'), 'BFF re-scopes upstream customer credentials into private opaque cookies');
+    const sessionCookie = customerSetCookie.match(/gayraa_customer_session=[^;]+/)?.[0] || '';
+    const csrfCookie = customerSetCookie.match(/gayraa_customer_csrf=[^;]+/)?.[0] || '';
+    const customerCookie = `${sessionCookie}; ${csrfCookie}`;
+    const customerOrders = await fetch(`${adapterOrigin}/api/storefront/v1/customer/orders`, { headers: { cookie: customerCookie } });
+    assert(customerOrders.status === 200 && (await customerOrders.json() as unknown[]).length === 1, 'BFF forwards authenticated customer order reads');
+    const reviewsResponse = await fetch(`${adapterOrigin}/api/storefront/v1/products/p1/reviews`);
+    const mappedReviews = await reviewsResponse.json() as { isDemoFixture: boolean; reviews: unknown[] };
+    assert(mappedReviews.isDemoFixture === false && mappedReviews.reviews.length === 1, 'BFF maps public review envelopes without demo fallback');
+    const exchangeMissingIdempotency = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1/exchange-requests`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: proofCookiePair }, body: JSON.stringify({ orderLineId: 'line-1', quantity: 1, reason: 'size' }) });
+    assert(exchangeMissingIdempotency.status === 400, 'BFF requires caller-owned idempotency for exchange mutation');
+    const exchangeRequest = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1/exchange-requests`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: proofCookiePair, 'idempotency-key': 'exchange-test-1' }, body: JSON.stringify({ orderLineId: 'line-1', quantity: 1, reason: 'size' }) });
+    assert(exchangeRequest.status === 201, 'BFF forwards proof-bound idempotent exchange request');
+    const customerMutationHeaders = upstreamCalls.find((call) => call.url.endsWith('/customer/orders'))?.init?.headers as Record<string, string>;
+    assert(customerMutationHeaders.Cookie.includes('kalp_customer_session_') && !customerCookie.includes('upstream-session'), 'Upstream session material remains server-side');
     assert(upstreamCalls.every((call) => !String(call.init?.headers).includes('injected')), 'BFF constructs outbound headers server-side');
   } finally {
     await new Promise<void>((resolve) => adapterServer.close(() => resolve()));

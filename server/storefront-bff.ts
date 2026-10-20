@@ -28,6 +28,8 @@ const FORBIDDEN_CLIENT_HEADERS = [
   'auth-token',
 ];
 const ORDER_PROOF_COOKIE_NAME = 'gayraa_order_proof';
+const CUSTOMER_SESSION_COOKIE_NAME = 'gayraa_customer_session';
+const CUSTOMER_CSRF_COOKIE_NAME = 'gayraa_customer_csrf';
 
 export interface StorefrontBffOptions {
   fetchImpl?: typeof fetch;
@@ -127,6 +129,91 @@ function upstreamHeaders(correlationId: string, credential?: string): Record<str
     'X-Correlation-Id': correlationId,
     ...(credential ? { Authorization: `Bearer ${credential}` } : {}),
   };
+}
+
+function storefrontUpstreamUrl(config: NonNullable<ReturnType<typeof upstreamConfig>>, path: string): string {
+  return `${config.baseUrl}/storefront/v1/${encodeURIComponent(config.tenantSlug)}${path}`;
+}
+
+function secureCookieSuffix(req: Request): string {
+  return req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+}
+
+function cookieEncryptionKey(): Buffer | null {
+  const secret = process.env.KALP_BFF_COOKIE_SECRET?.trim() || process.env.KALP_SERVER_API_CREDENTIAL?.trim();
+  return secret ? crypto.createHash('sha256').update(secret).digest() : null;
+}
+
+function sealPrivateValue(value: string): string | null {
+  const key = cookieEncryptionKey(); if (!key) return null;
+  const iv = crypto.randomBytes(12); const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+}
+
+function unsealPrivateValue(value: string): string | null {
+  const key = cookieEncryptionKey(); if (!key) return null;
+  try {
+    const packed = Buffer.from(value, 'base64url'); const iv = packed.subarray(0, 12); const tag = packed.subarray(12, 28); const encrypted = packed.subarray(28);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv); decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  } catch { return null; }
+}
+
+function setPrivateCookie(req: Request, res: Response, name: string, value: string, maxAge: number): void {
+  const sealed = sealPrivateValue(value);
+  if (!sealed) throw new Error('KALP_BFF_COOKIE_SECRET or KALP_SERVER_API_CREDENTIAL is required for private storefront cookies.');
+  res.append('Set-Cookie', `${name}=${sealed}; Path=/api/storefront/v1; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secureCookieSuffix(req)}`);
+}
+
+function clearPrivateCookie(req: Request, res: Response, name: string): void {
+  res.append('Set-Cookie', `${name}=; Path=/api/storefront/v1; HttpOnly; SameSite=Strict; Max-Age=0${secureCookieSuffix(req)}`);
+}
+
+function responseSetCookies(response: globalThis.Response): string[] {
+  const headers = response.headers as globalThis.Headers & { getSetCookie?: () => string[] };
+  return headers.getSetCookie?.() || (headers.get('set-cookie') ? [String(headers.get('set-cookie'))] : []);
+}
+
+function extractUpstreamCustomerCookies(response: globalThis.Response): { session: string; csrf: string } | null {
+  const pairs = responseSetCookies(response).flatMap((header) => header.split(/,(?=\s*[^;,]+=)/)).map((header) => header.split(';', 1)[0].trim());
+  const session = pairs.find((pair) => pair.startsWith('kalp_customer_session_'));
+  const csrf = pairs.find((pair) => pair.startsWith('kalp_customer_csrf_'));
+  return session && csrf ? { session, csrf } : null;
+}
+
+function customerUpstreamHeaders(req: Request, correlationId: string, mutation = false): Record<string, string> | null {
+  const cookies = parseCookies(req.headers.cookie);
+  const session = cookies[CUSTOMER_SESSION_COOKIE_NAME] && unsealPrivateValue(cookies[CUSTOMER_SESSION_COOKIE_NAME]);
+  if (!session) return null;
+  const csrfPair = cookies[CUSTOMER_CSRF_COOKIE_NAME] && unsealPrivateValue(cookies[CUSTOMER_CSRF_COOKIE_NAME]);
+  const csrf = csrfPair?.split('=', 2)[1];
+  if (mutation && !csrf) return null;
+  return { ...upstreamHeaders(correlationId), Cookie: [session, csrfPair].filter(Boolean).join('; '), ...(mutation ? { 'X-CSRF-Token': String(csrf) } : {}) };
+}
+
+function idempotencyKey(req: Request): string | null {
+  const value = req.headers['idempotency-key'];
+  const key = Array.isArray(value) ? value[0] : value;
+  return key && key.length >= 8 && key.length <= 200 ? key : null;
+}
+
+function unauthorized(res: Response, message: string): void {
+  res.status(401).json({ error: { code: 'UNAUTHORIZED', message, recoverable: true, correlationId: String(res.getHeader('X-Correlation-Id')) } });
+}
+
+function mapReviewResult(raw: Record<string, unknown>) {
+  const aggregate = (raw.aggregate || {}) as Record<string, unknown>;
+  const items = Array.isArray(raw.items) ? raw.items as Record<string, unknown>[] : [];
+  return {
+    productId: String(raw.productId || ''), averageRating: Number(aggregate.average || 0), totalCount: Number(aggregate.count || 0),
+    reviews: items.map((item) => ({ id: String(item.id || ''), productId: String(raw.productId || ''), authorName: String(item.displayName || 'Customer'), rating: Number(item.rating || 0), title: String(item.title || ''), comment: String(item.body || ''), verifiedPurchase: item.verifiedPurchase !== false, createdAt: String(item.publishedAt || ''), isDemoFixture: false })),
+    canSubmitReview: false, isDemoFixture: false,
+  };
+}
+
+function mapCustomerOrder(raw: Record<string, unknown>) {
+  return { ...raw, orderId: String(raw.id || raw.orderId || ''), isDemoOrder: false };
 }
 
 async function readJson(response: globalThis.Response): Promise<unknown> {
@@ -266,7 +353,14 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
     const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId);
     res.json(mapProduct(payload as Record<string, unknown>));
   });
-  router.get('/products/:productId/reviews', (req, res) => respondUpstreamUnavailable(req, res));
+  router.get('/products/:productId/reviews', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
+    const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const params = new URLSearchParams({ limit: String(req.query.limit || 20), offset: String(req.query.offset || 0) });
+    const response = await fetchImpl(storefrontUpstreamUrl(config, `/products/${encodeURIComponent(req.params.productId)}/reviews?${params}`), { headers: upstreamHeaders(correlationId) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId);
+    res.json(mapReviewResult((payload as Record<string, unknown>).data as Record<string, unknown>));
+  });
 
   // Cart & Checkout endpoints
   router.get('/cart', (req, res) => respondUpstreamUnavailable(req, res));
@@ -290,26 +384,110 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
     const response = await fetchImpl(`${config.baseUrl}/storefront/v1/${encodeURIComponent(config.tenantSlug)}/orders/lookup-verifications`, { method: 'POST', headers: upstreamHeaders(correlationId), body: JSON.stringify(req.body) });
     const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId);
     const data = (payload as Record<string, unknown>).data as Record<string, unknown>;
-    res.setHeader('Set-Cookie', `${ORDER_PROOF_COOKIE_NAME}=${encodeURIComponent(String(data.proofToken))}; Path=/api/storefront/v1/orders; HttpOnly; SameSite=Strict; Max-Age=900${req.secure || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+    setPrivateCookie(req, res, ORDER_PROOF_COOKIE_NAME, String(data.proofToken), 900);
     res.json({ orderId: data.orderId, expiresAt: data.expiresAt });
   });
   router.get('/orders/:orderId', async (req, res) => {
     const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
-    const proof = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; if (!proof) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Verify the order lookup code first.', recoverable: true, correlationId: String(res.getHeader('X-Correlation-Id')) } });
+    const proofCookie = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; const proof = proofCookie && unsealPrivateValue(proofCookie); if (!proof) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Verify the order lookup code first.', recoverable: true, correlationId: String(res.getHeader('X-Correlation-Id')) } });
     const correlationId = String(res.getHeader('X-Correlation-Id'));
     const response = await fetchImpl(`${config.baseUrl}/storefront/v1/${encodeURIComponent(config.tenantSlug)}/orders/${encodeURIComponent(req.params.orderId)}`, { headers: { ...upstreamHeaders(correlationId), Authorization: `Bearer ${proof}` } });
     const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.json((payload as Record<string, unknown>).data);
   });
-  router.post('/support/inquiries', (req, res) => respondUpstreamUnavailable(req, res));
+  router.post('/support/inquiries', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
+    const key = idempotencyKey(req); if (!key) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Idempotency-Key is required.', recoverable: false, correlationId: String(res.getHeader('X-Correlation-Id')) } });
+    const proofCookie = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; const proof = proofCookie && unsealPrivateValue(proofCookie);
+    const topicMap: Record<string, string> = { SIZING_FIT: 'sizing', EXPRESS_SHIPPING_INQUIRY: 'delivery', ORDER_STATUS: 'order', EXCHANGE_ASSISTANCE: 'exchange', GENERAL: 'other' };
+    const body = { email: req.body.email, name: req.body.fullName, topic: topicMap[req.body.topic] || req.body.topic, message: req.body.message, ...(req.body.orderReference ? { orderReference: req.body.orderReference, orderProofToken: proof } : {}) };
+    if (body.orderReference && !proof) return unauthorized(res, 'Verify the order before submitting an order-linked support request.');
+    const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/support-requests'), { method: 'POST', headers: { ...upstreamHeaders(correlationId), 'Idempotency-Key': key }, body: JSON.stringify(body) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId);
+    const data = (payload as Record<string, unknown>).data as Record<string, unknown>;
+    res.status(201).json({ inquiryReference: data.id, receivedAt: data.createdAt, status: 'QUEUED_FOR_SUPPORT', summaryMessage: 'Your request has been received.', isDemoRecord: false });
+  });
+  router.post('/orders/:orderId/exchange-eligibility', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
+    const proofCookie = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; const proof = proofCookie && unsealPrivateValue(proofCookie); if (!proof) return unauthorized(res, 'Verify the order before checking exchange eligibility.');
+    const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, `/orders/${encodeURIComponent(req.params.orderId)}/exchange-eligibility`), { method: 'POST', headers: { ...upstreamHeaders(correlationId), Authorization: `Bearer ${proof}` }, body: JSON.stringify(req.body) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.json((payload as Record<string, unknown>).data);
+  });
+  router.post('/orders/:orderId/exchange-requests', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
+    const proofCookie = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; const proof = proofCookie && unsealPrivateValue(proofCookie); if (!proof) return unauthorized(res, 'Verify the order before requesting an exchange.');
+    const key = idempotencyKey(req); if (!key) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Idempotency-Key is required.', recoverable: false, correlationId: String(res.getHeader('X-Correlation-Id')) } });
+    const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, `/orders/${encodeURIComponent(req.params.orderId)}/exchange-requests`), { method: 'POST', headers: { ...upstreamHeaders(correlationId), Authorization: `Bearer ${proof}`, 'Idempotency-Key': key }, body: JSON.stringify(req.body) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.status(201).json((payload as Record<string, unknown>).data);
+  });
+  router.get('/exchange-requests/:requestId', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res);
+    const proofCookie = parseCookies(req.headers.cookie)[ORDER_PROOF_COOKIE_NAME]; const proof = proofCookie && unsealPrivateValue(proofCookie); if (!proof) return unauthorized(res, 'Verify the order before reading exchange status.');
+    const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, `/exchange-requests/${encodeURIComponent(req.params.requestId)}`), { headers: { ...upstreamHeaders(correlationId), Authorization: `Bearer ${proof}` } });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.json((payload as Record<string, unknown>).data);
+  });
   router.get('/exchanges/eligibility', (req, res) => respondUpstreamUnavailable(req, res));
   router.post('/exchanges', (req, res) => respondUpstreamUnavailable(req, res));
 
   // Customer OTP Session, Orders, Addresses & Saved Items endpoints
-  router.get('/customer/session', (req, res) => respondUpstreamUnavailable(req, res));
-  router.get('/customer/orders', (req, res) => respondUpstreamUnavailable(req, res));
-  router.get('/customer/orders/:orderId', (req, res) => respondUpstreamUnavailable(req, res));
-  router.get('/customer/addresses', (req, res) => respondUpstreamUnavailable(req, res));
-  router.get('/customer/saved', (req, res) => respondUpstreamUnavailable(req, res));
+  router.post('/customer/session/challenges', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/session-challenges'), { method: 'POST', headers: upstreamHeaders(correlationId), body: JSON.stringify(req.body) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.status(202).json((payload as Record<string, unknown>).data);
+  });
+  router.post('/customer/session/verifications', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/session-verifications'), { method: 'POST', headers: upstreamHeaders(correlationId), body: JSON.stringify(req.body) });
+    const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId);
+    const cookies = extractUpstreamCustomerCookies(response); if (!cookies) return res.status(502).json({ error: { code: 'UPSTREAM_UNAVAILABLE', message: 'Customer session cookies were not issued.', recoverable: true, correlationId } });
+    setPrivateCookie(req, res, CUSTOMER_SESSION_COOKIE_NAME, cookies.session, 604800); setPrivateCookie(req, res, CUSTOMER_CSRF_COOKIE_NAME, cookies.csrf, 604800);
+    res.json((payload as Record<string, unknown>).data);
+  });
+  const customerRead = (path: (req: Request) => string) => async (req: Request, res: Response) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, path(req)), { headers }); const payload = await readJson(response); if (!response.ok) { if (response.status === 401) { clearPrivateCookie(req, res, CUSTOMER_SESSION_COOKIE_NAME); clearPrivateCookie(req, res, CUSTOMER_CSRF_COOKIE_NAME); } return proxyError(res, response, payload, correlationId); } res.json((payload as Record<string, unknown>).data);
+  };
+  router.get('/customer/session', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/session'), { headers }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const data = (payload as Record<string, unknown>).data as Record<string, unknown>;
+    res.json({ authenticated: true, sessionStatus: 'AUTHENTICATED', email: data.email, expiresAt: data.expiresAt, isDemoSession: false });
+  });
+  router.delete('/customer/session', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId, true); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/session'), { method: 'DELETE', headers }); if (!response.ok) return proxyError(res, response, await readJson(response), correlationId); clearPrivateCookie(req, res, CUSTOMER_SESSION_COOKIE_NAME); clearPrivateCookie(req, res, CUSTOMER_CSRF_COOKIE_NAME); res.status(204).end();
+  });
+  router.get('/customer/orders', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/orders'), { headers }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.json(((payload as Record<string, unknown>).data as Record<string, unknown>[]).map(mapCustomerOrder));
+  });
+  router.get('/customer/orders/:orderId', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, `/customer/orders/${encodeURIComponent(req.params.orderId)}`), { headers }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); res.json(mapCustomerOrder((payload as Record<string, unknown>).data as Record<string, unknown>));
+  });
+  router.get('/customer/addresses', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/addresses'), { headers }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const rows = (payload as Record<string, unknown>).data as Record<string, unknown>[];
+    res.json(rows.map((row) => ({ ...row, isDefaultShipping: Boolean(row.isDefault), isDefaultBilling: Boolean(row.isDefault) })));
+  });
+  router.get('/customer/saved', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    const response = await fetchImpl(storefrontUpstreamUrl(config, '/customer/saved-items'), { headers }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const rows = (payload as Record<string, unknown>).data as Record<string, unknown>[];
+    res.json({ items: rows, updatedAt: String(rows[0]?.createdAt || ''), isDemoRecord: false });
+  });
+  const customerMutation = (method: string, path: (req: Request) => string, needsIdempotency = false, noContent = false) => async (req: Request, res: Response) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = customerUpstreamHeaders(req, correlationId, true); if (!headers) return unauthorized(res, 'Customer sign-in is required.');
+    if (needsIdempotency) { const key = idempotencyKey(req); if (!key) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Idempotency-Key is required.', recoverable: false, correlationId } }); headers['Idempotency-Key'] = key; }
+    const response = await fetchImpl(storefrontUpstreamUrl(config, path(req)), { method, headers, ...(method === 'DELETE' ? {} : { body: JSON.stringify(req.body) }) }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); if (noContent) return res.status(204).end(); res.status(response.status).json((payload as Record<string, unknown>).data);
+  };
+  router.post('/customer/addresses', customerMutation('POST', () => '/customer/addresses', true));
+  router.patch('/customer/addresses/:addressId', customerMutation('PATCH', (req) => `/customer/addresses/${encodeURIComponent(req.params.addressId)}`));
+  router.delete('/customer/addresses/:addressId', customerMutation('DELETE', (req) => `/customer/addresses/${encodeURIComponent(req.params.addressId)}`, false, true));
+  router.post('/customer/saved', customerMutation('POST', () => '/customer/saved-items', true));
+  router.delete('/customer/saved/:savedItemId', customerMutation('DELETE', (req) => `/customer/saved-items/${encodeURIComponent(req.params.savedItemId)}`, false, true));
+  router.post('/customer/reviews', customerMutation('POST', () => '/customer/reviews', true));
 
   // Catch-all for unknown /api/storefront/v1/* endpoints
   router.use((req, res) => {

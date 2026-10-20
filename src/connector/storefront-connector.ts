@@ -18,16 +18,23 @@ import { CheckoutQuote, CheckoutQuoteInput, CreateOrderInput, OrderResult } from
 import { Navigation, PageManifest, StorefrontCapabilities, StorefrontConfig } from '../domain/content';
 import {
   CustomerAddressRecord,
+  CustomerAddressWrite,
+  CustomerReviewWrite,
   CustomerOrderSummary,
+  CustomerSessionChallenge,
+  CustomerSessionVerification,
   CustomerSession,
   ExchangeEligibilityQuery,
   ExchangeEligibilityResult,
   ExchangeRequestResult,
+  ExchangeEligibilityInput,
+  ExchangeRequestInput,
   GuestOrderLookupInput,
   OrderLookupChallenge,
   OrderLookupVerification,
   ProductReviewsResult,
   SavedItemsResult,
+  SavedItemRecord,
   SubmitExchangeRequestInput,
   SupportInquiryInput,
   SupportInquiryResult,
@@ -83,10 +90,21 @@ export interface StorefrontConnector {
   ): Promise<ExchangeRequestResult>;
 
   // Customer OTP Session, Orders, Addresses, Saved Items & Reviews
+  requestCustomerSessionChallenge?(email: string, options?: ConnectorRequestOptions): Promise<CustomerSessionChallenge>;
+  verifyCustomerSessionChallenge?(input: { challengeId: string; code: string }, options?: ConnectorRequestOptions): Promise<CustomerSessionVerification>;
+  endCustomerSession?(options?: ConnectorRequestOptions): Promise<void>;
   getCustomerSession(options?: ConnectorRequestOptions): Promise<CustomerSession>;
   listCustomerOrders(options?: ConnectorRequestOptions): Promise<CustomerOrderSummary[]>;
   getCustomerOrder(orderId: string, options?: ConnectorRequestOptions): Promise<CustomerOrderSummary>;
   listCustomerAddresses(options?: ConnectorRequestOptions): Promise<CustomerAddressRecord[]>;
+  createCustomerAddress?(input: CustomerAddressWrite, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<CustomerAddressRecord>;
+  updateCustomerAddress?(addressId: string, input: Partial<CustomerAddressWrite>, options?: ConnectorRequestOptions): Promise<CustomerAddressRecord>;
+  deleteCustomerAddress?(addressId: string, options?: ConnectorRequestOptions): Promise<void>;
   listSavedItems(options?: ConnectorRequestOptions): Promise<SavedItemsResult>;
+  createSavedItem?(input: { productId: string; variantId?: string }, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<SavedItemRecord>;
+  deleteSavedItem?(savedItemId: string, options?: ConnectorRequestOptions): Promise<void>;
   listProductReviews(productId: string, options?: ConnectorRequestOptions): Promise<ProductReviewsResult>;
+  submitCustomerReview?(input: CustomerReviewWrite, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
+  checkVerifiedExchangeEligibility?(input: ExchangeEligibilityInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
+  submitVerifiedExchangeRequest?(input: ExchangeRequestInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>>;
 }

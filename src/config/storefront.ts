@@ -24,7 +24,7 @@ export function buildStorefrontCapabilities(mode: StorefrontRuntimeMode): Storef
     customerAccountsEnabled: false, // No mandatory registration or heavy account dashboard
     customerAddressesEnabled: false, // Gated until Kalp customer profile API is mapped
     wishlistEnabled: false, // Hidden from primary header; /saved route shows explicit capability notice
-    productReviewsEnabled: isDemo, // Labelled demo review fixtures on PDP in demo mode; gated in connected mode
+    productReviewsEnabled: mode !== 'unavailable', // Public read contract is mapped in connected mode.
     supportedHeroVariants: ['layered-typographic', 'split-editorial'],
   };
 }

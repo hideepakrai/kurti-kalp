@@ -40,16 +40,23 @@ import {
 } from '../domain/content';
 import {
   CustomerAddressRecord,
+  CustomerAddressWrite,
+  CustomerReviewWrite,
   CustomerOrderSummary,
+  CustomerSessionChallenge,
+  CustomerSessionVerification,
   CustomerSession,
   ExchangeEligibilityQuery,
   ExchangeEligibilityResult,
   ExchangeRequestResult,
+  ExchangeEligibilityInput,
+  ExchangeRequestInput,
   GuestOrderLookupInput,
   OrderLookupChallenge,
   OrderLookupVerification,
   ProductReviewsResult,
   SavedItemsResult,
+  SavedItemRecord,
   SubmitExchangeRequestInput,
   SupportInquiryInput,
   SupportInquiryResult,
@@ -647,6 +654,18 @@ export class HttpStorefrontConnector implements StorefrontConnector {
     );
   }
 
+  async requestCustomerSessionChallenge(email: string, options?: ConnectorRequestOptions): Promise<CustomerSessionChallenge> {
+    return this.requestJson('/customer/session/challenges', { method: 'POST', body: JSON.stringify({ email }) }, options, (data) => this.assertObject<CustomerSessionChallenge>(data, 'CustomerSessionChallenge'));
+  }
+
+  async verifyCustomerSessionChallenge(input: { challengeId: string; code: string }, options?: ConnectorRequestOptions): Promise<CustomerSessionVerification> {
+    return this.requestJson('/customer/session/verifications', { method: 'POST', body: JSON.stringify(input) }, options, (data) => this.assertObject<CustomerSessionVerification>(data, 'CustomerSessionVerification'));
+  }
+
+  async endCustomerSession(options?: ConnectorRequestOptions): Promise<void> {
+    await this.requestJson('/customer/session', { method: 'DELETE' }, options, () => undefined);
+  }
+
   async listCustomerOrders(options?: ConnectorRequestOptions): Promise<CustomerOrderSummary[]> {
     return this.requestJson('/customer/orders', { method: 'GET' }, options, (data) => {
       if (!Array.isArray(data)) {
@@ -685,6 +704,18 @@ export class HttpStorefrontConnector implements StorefrontConnector {
     });
   }
 
+  async createCustomerAddress(input: CustomerAddressWrite, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<CustomerAddressRecord> {
+    return this.requestJson('/customer/addresses', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(input) }, options, (data) => this.assertObject<CustomerAddressRecord>(data, 'CustomerAddressRecord'));
+  }
+
+  async updateCustomerAddress(addressId: string, input: Partial<CustomerAddressWrite>, options?: ConnectorRequestOptions): Promise<CustomerAddressRecord> {
+    return this.requestJson(`/customer/addresses/${encodeURIComponent(addressId)}`, { method: 'PATCH', body: JSON.stringify(input) }, options, (data) => this.assertObject<CustomerAddressRecord>(data, 'CustomerAddressRecord'));
+  }
+
+  async deleteCustomerAddress(addressId: string, options?: ConnectorRequestOptions): Promise<void> {
+    await this.requestJson(`/customer/addresses/${encodeURIComponent(addressId)}`, { method: 'DELETE' }, options, () => undefined);
+  }
+
   async listSavedItems(options?: ConnectorRequestOptions): Promise<SavedItemsResult> {
     return this.requestJson(
       '/customer/saved',
@@ -692,6 +723,28 @@ export class HttpStorefrontConnector implements StorefrontConnector {
       options,
       (data) => this.assertObject<SavedItemsResult>(data, 'SavedItemsResult')
     );
+  }
+
+  async createSavedItem(input: { productId: string; variantId?: string }, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<SavedItemRecord> {
+    return this.requestJson('/customer/saved', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(input) }, options, (data) => this.assertObject<SavedItemRecord>(data, 'SavedItemRecord'));
+  }
+
+  async deleteSavedItem(savedItemId: string, options?: ConnectorRequestOptions): Promise<void> {
+    await this.requestJson(`/customer/saved/${encodeURIComponent(savedItemId)}`, { method: 'DELETE' }, options, () => undefined);
+  }
+
+  async submitCustomerReview(input: CustomerReviewWrite, idempotencyKey: string, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    return this.requestJson('/customer/reviews', { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(input) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'CustomerReviewResult'));
+  }
+
+  async checkVerifiedExchangeEligibility(input: ExchangeEligibilityInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    const { orderId, ...body } = input;
+    return this.requestJson(`/orders/${encodeURIComponent(orderId)}/exchange-eligibility`, { method: 'POST', body: JSON.stringify(body) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'ExchangeEligibility'));
+  }
+
+  async submitVerifiedExchangeRequest(input: ExchangeRequestInput, options?: ConnectorRequestOptions): Promise<Record<string, unknown>> {
+    const { orderId, idempotencyKey, ...body } = input;
+    return this.requestJson(`/orders/${encodeURIComponent(orderId)}/exchange-requests`, { method: 'POST', headers: { 'Idempotency-Key': idempotencyKey }, body: JSON.stringify(body) }, options, (data) => this.assertObject<Record<string, unknown>>(data, 'ExchangeRequest'));
   }
 
   async listProductReviews(

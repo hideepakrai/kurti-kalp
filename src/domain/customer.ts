@@ -26,6 +26,48 @@ export interface OrderLookupVerification {
   expiresAt: string;
 }
 
+export type CustomerSessionChallenge = OrderLookupChallenge;
+
+export interface CustomerSessionVerification {
+  authenticated: boolean;
+  expiresAt: string;
+}
+
+export interface CustomerAddressWrite extends PostalAddress {
+  label: string;
+  phone?: string;
+  isDefault?: boolean;
+}
+
+export interface SavedItemRecord {
+  id: string;
+  productId: string;
+  variantId?: string;
+  createdAt: string;
+}
+
+export interface CustomerReviewWrite {
+  productId: string;
+  orderId: string;
+  orderLineId: string;
+  rating: number;
+  title?: string;
+  body: string;
+  displayName: string;
+}
+
+export interface ExchangeEligibilityInput {
+  orderId: string;
+  orderLineId: string;
+  quantity: number;
+  reason: string;
+}
+
+export interface ExchangeRequestInput extends ExchangeEligibilityInput {
+  note?: string;
+  idempotencyKey: string;
+}
+
 export interface SupportInquiryInput {
   fullName: string;
   email: string;
@@ -96,6 +138,8 @@ export interface CustomerSession {
     email: string;
     phone?: string;
   };
+  email?: string;
+  expiresAt?: string;
   isDemoSession: boolean;
 }
 
@@ -107,7 +151,7 @@ export interface CustomerAddressRecord extends PostalAddress {
 }
 
 export interface SavedItemsResult {
-  items: ProductSummary[];
+  items: Array<ProductSummary | SavedItemRecord>;
   updatedAt: string;
   isDemoRecord: boolean;
 }
@@ -133,4 +177,17 @@ export interface ProductReviewsResult {
   isDemoFixture: boolean;
 }
 
-export type CustomerOrderSummary = OrderResult;
+export type CustomerOrderSummary = OrderResult | {
+  id?: string;
+  orderId: string;
+  orderReference: string;
+  createdAt: string;
+  orderStatus: string;
+  paymentStatus: string;
+  fulfillmentStatus?: string;
+  pricing?: Record<string, unknown>;
+  items?: Record<string, unknown>[];
+  shippingDestination?: Record<string, unknown>;
+  invoiceReference?: string;
+  isDemoOrder: false;
+};

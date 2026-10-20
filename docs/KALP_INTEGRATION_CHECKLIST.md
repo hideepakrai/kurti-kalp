@@ -37,7 +37,7 @@
 
 ## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
 
-1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`) on the BFF host.
+1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`, and a dedicated `KALP_BFF_COOKIE_SECRET`) on the BFF host.
 2. Extend the existing server-to-server adapter beyond catalog and proof-based order lookup; do not replace unavailable responses until each contract is verified.
 3. Map cart, checkout quote, customer account, and remaining customer-care payloads to the domain contracts in `src/domain/*.ts`.
 4. Flip `liveKalpConnected: true` in `server/storefront-bff.ts` only after live upstream health checks pass.
