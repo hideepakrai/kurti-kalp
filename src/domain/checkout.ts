@@ -54,7 +54,9 @@ export interface CheckoutQuoteTotals {
 
 export interface CheckoutQuoteInput {
   cartRevision: string;
+  contact?: CustomerContact;
   shippingAddress?: Partial<PostalAddress>;
+  billingAddress?: Partial<PostalAddress>;
   shippingMethodId?: string;
 }
 

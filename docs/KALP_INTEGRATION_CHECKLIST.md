@@ -3,7 +3,7 @@
 **Current Milestone Status:**
 - **Stage A Frontend Prototype & Production-Ready Shell:** Implemented
 - **Same-Origin Storefront BFF (`/api/storefront/v1/*`):** Implemented with strict tenant, credential, proof, session, CSRF, and idempotency boundaries.
-- **Live Kalp Integration:** Partial Stage B — catalog, revision-safe cart, public reviews, guest proof, customer session/data mutations, support, and exchange contracts are mapped. Checkout and homepage CMS remain explicitly unavailable for the contract reasons below.
+- **Live Kalp Integration:** Partial Stage B — catalog, typed public home content, revision-safe cart, checksum-bound checkout/order creation, public reviews, guest proof, customer session/data mutations, support, and exchange contracts are mapped.
 
 ---
 
@@ -25,10 +25,10 @@
 | Capabilities | `getCapabilities()` | `GET /api/storefront/v1/capabilities` | Enabled (`mode: 'demo'`) | Returns `mode: 'connected'`, `liveKalpConnected: false` |
 | Config | `getStorefrontConfig()` | `GET /api/storefront/v1/config` | Verified GAYRAA config | Verified GAYRAA config |
 | Navigation | `getNavigation()` | `GET /api/storefront/v1/navigation` | Primary + capability-gated footer | Primary + capability-gated footer |
-| CMS Home | `getHomePage()` | `GET /api/storefront/v1/home` | Dynamic `PageManifest` slots | `503 UPSTREAM_UNAVAILABLE` |
+| CMS Home | `getHomePage()` | `GET /api/storefront/v1/home` | Dynamic `PageManifest` slots | Generic public blocks are projected into a typed section; unknown kinds are preserved as unsupported and not guessed |
 | Catalog | `getCollections()` / `getCollection()` / `searchProducts()` / `getProduct()` | `GET /api/storefront/v1/collections*`, `/search`, `/products/:slug` | Jaipur demo fixtures | Mapped to verified Commerce reads |
 | Cart | `getCart()` / `addCartItem()` / `updateCartItem()` / `removeCartItem()` | `/api/storefront/v1/cart*` | Revision-checked in-memory bag | Mapped to atomic upstream cart revisions; guest identity remains in an encrypted BFF cookie |
-| Checkout | `getCheckoutQuote()` / `createOrder()` | `POST /api/storefront/v1/checkout/quote`, `/orders` | Minor-unit quote, expiry, idempotency | `503 UPSTREAM_UNAVAILABLE` |
+| Checkout | `getCheckoutQuote()` / `createOrder()` | `POST /api/storefront/v1/checkout/quote`, `/orders` | Minor-unit quote, expiry, idempotency | Full details collected before quoting; checksum remains encrypted in BFF cookie; order mutation is idempotent |
 | Order Lookup | `lookupOrder()` | `POST /api/storefront/v1/orders/lookup` | Demo order reference lookup | `503 UPSTREAM_UNAVAILABLE` |
 | Support | `submitSupportInquiry()` | `POST /api/storefront/v1/support/inquiries` | Labelled demo inquiry record | Mapped; order-linked requests consume server-held proof and require idempotency |
 | 3-Day Exchange | precise optional proof methods | `/api/storefront/v1/orders/:id/exchange-*` | Enforces demo policy | Mapped; legacy UI routes stay unavailable because they omit order-line ID and quantity |
@@ -38,7 +38,6 @@
 ## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
 
 1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`, and a dedicated `KALP_BFF_COOKIE_SECRET`) on the BFF host.
-2. Reconcile checkout quote timing. `/commerce/checkout/quotes` requires email, phone, recipient name, and full address, while the preserved UI requests a quote before those fields are complete. The upstream order request also requires `quoteChecksum`, which must remain server-authoritative.
-3. Publish a storefront-compatible typed home manifest, or define an approved deterministic mapping. `/publishing/public/{tenant}/site` currently returns generic `kind` blocks whose required fields do not match `PageManifest` sections (notably media and CTA variants).
-4. Add order line and quantity selection before enabling the legacy exchange UI.
-5. Flip `liveKalpConnected: true` only after live upstream health checks pass for the capabilities being advertised.
+2. Decide whether customer-session exchange authorization should be added upstream or whether the exchange screen must repeat the guest proof challenge. Current exchange endpoints accept only an order bearer proof, so a signed-in customer session cannot safely authorize the mutation by itself.
+3. After that authorization decision, add order-line and quantity selection before enabling the legacy exchange UI.
+4. Flip `liveKalpConnected: true` only after live upstream health checks pass for the capabilities being advertised.

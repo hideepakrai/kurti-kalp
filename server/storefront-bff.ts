@@ -31,6 +31,7 @@ const ORDER_PROOF_COOKIE_NAME = 'gayraa_order_proof';
 const CUSTOMER_SESSION_COOKIE_NAME = 'gayraa_customer_session';
 const CUSTOMER_CSRF_COOKIE_NAME = 'gayraa_customer_csrf';
 const CART_SESSION_COOKIE_NAME = 'gayraa_cart_session';
+const QUOTE_INTEGRITY_COOKIE_NAME = 'gayraa_quote_integrity';
 
 export interface StorefrontBffOptions {
   fetchImpl?: typeof fetch;
@@ -209,6 +210,15 @@ function mapCart(itemsValue: unknown, revisionValue: unknown, sessionId: string)
   return { id: sessionId, revision: String(revisionValue || 0), currency, itemCount: items.reduce((sum, item) => sum + item.quantity, 0), items, totals: { subtotal: money(subtotal, currency), discountTotal: money(0, currency), payableSubtotal: money(subtotal, currency), estimatedShippingNote: 'Calculated from the server-authoritative checkout quote.', taxIncludedNote: 'Taxes are calculated at checkout.' }, updatedAt: new Date().toISOString() };
 }
 
+function checkoutAddress(address: Record<string, unknown>, phone: string) {
+  const names = String(address.recipientName || '').trim().split(/\s+/); return { firstName: names.shift() || 'Customer', lastName: names.join(' ') || '-', address1: address.line1, address2: address.line2 || null, city: address.city, state: address.state, postalCode: address.postalCode, countryCode: address.countryCode || 'IN', phone };
+}
+
+function mapCheckoutQuote(raw: Record<string, unknown>, cartRevision: string, sessionId: string) {
+  const pricing = (raw.pricing || {}) as Record<string, unknown>; const currency = String(pricing.currency || 'INR'); const cart = mapCart(raw.items, cartRevision, sessionId); const shippingMethod = String(raw.shippingMethod || 'standard');
+  return { quoteId: String(raw.id || ''), cartRevision, issuedAt: String(raw.createdAt || ''), expiresAt: String(raw.expiresAt || ''), currency, items: cart.items, selectedShippingMethodId: shippingMethod, shippingMethods: [{ id: shippingMethod, title: shippingMethod, dispatchEstimate: 'Server calculated', transitEstimate: 'Server calculated', fee: money(pricing.shippingMinor, currency), eligible: true }], paymentMethods: [{ code: 'CASH_ON_DELIVERY', title: 'Cash on Delivery', description: 'Payment is collected on delivery.', eligible: true }], totals: { itemsSubtotal: money(pricing.subtotalMinor, currency), discountTotal: money(pricing.discountMinor, currency), shippingFee: money(pricing.shippingMinor, currency), taxTotal: money(pricing.taxMinor, currency), payableTotal: money(pricing.totalMinor, currency) }, serviceabilityNote: 'Shipping and tax were calculated by Kalp for this address.', isDemoQuote: false };
+}
+
 function customerUpstreamHeaders(req: Request, correlationId: string, mutation = false): Record<string, string> | null {
   const cookies = parseCookies(req.headers.cookie);
   const session = cookies[CUSTOMER_SESSION_COOKIE_NAME] && unsealPrivateValue(cookies[CUSTOMER_SESSION_COOKIE_NAME]);
@@ -351,7 +361,13 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
   });
 
   // Upstream Kalp catalog, search, product, and review endpoints
-  router.get('/home', (req, res) => respondUpstreamUnavailable(req, res));
+  router.get('/home', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id'));
+    const response = await fetchImpl(`${config.baseUrl}/publishing/public/${encodeURIComponent(config.tenantSlug)}/site?page_slug=home`, { headers: upstreamHeaders(correlationId) }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const root = payload as Record<string, unknown>; const page = (root.page || {}) as Record<string, unknown>; const blocks = Array.isArray(page.blocks) ? page.blocks as Record<string, unknown>[] : [];
+    const supportedKinds = new Set(['hero', 'feature_grid', 'stat_strip', 'cta']);
+    const sections = blocks.map((block, index) => { const kind = String(block.kind || 'unknown'); const href = String(block.cta_href || ''); return { id: String(block.id || `cms-block-${index}`), type: 'cms-public-block', enabled: true, sourceKind: kind, supported: supportedKinds.has(kind), eyebrow: block.eyebrow ? String(block.eyebrow) : undefined, headline: block.headline ? String(block.headline) : undefined, body: block.body ? String(block.body) : undefined, cta: block.cta_label && href.startsWith('/') ? { label: String(block.cta_label), href } : undefined, items: Array.isArray(block.items) ? block.items.map((item) => { const row = item as Record<string, unknown>; return { title: row.title ? String(row.title) : undefined, description: row.description ? String(row.description) : undefined, value: row.value ? String(row.value) : undefined }; }) : [] }; });
+    res.json({ schemaVersion: '1.0', pageId: String(page.id || page.page_slug || 'home'), title: String(page.title || root.business_label || 'Home'), isDemoManifest: false, sections });
+  });
   router.get('/collections', async (req, res) => {
     const config = upstreamConfig(); if (!config?.credential) return respondUpstreamUnavailable(req, res);
     const correlationId = String(res.getHeader('X-Correlation-Id'));
@@ -399,8 +415,20 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
   router.post('/cart/items', cartRequest('POST', (req) => ({ productId: req.body.productId, variantId: req.body.variantId, quantity: req.body.quantity, expectedRevision: Number(req.body.expectedRevision || 0) })));
   router.patch('/cart/items/:lineItemId', cartRequest('PUT', (req) => ({ cartItemId: req.params.lineItemId, quantity: req.body.quantity, expectedRevision: Number(req.body.expectedRevision) })));
   router.delete('/cart/items/:lineItemId', cartRequest('DELETE', () => null, (req) => `?cartItemId=${encodeURIComponent(req.params.lineItemId)}&expectedRevision=${encodeURIComponent(String(req.query.expectedRevision || ''))}`));
-  router.post('/checkout/quote', (req, res) => respondUpstreamUnavailable(req, res));
-  router.post('/orders', (req, res) => respondUpstreamUnavailable(req, res));
+  router.post('/checkout/quote', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const sessionId = ensureSessionCookie(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = cartUpstreamHeaders(req, correlationId, config.tenantSlug); const contact = req.body.contact || {}; const shipping = req.body.shippingAddress || {};
+    if (!contact.email || !contact.phone || !shipping.recipientName || !shipping.line1) return res.status(422).json({ error: { code: 'VALIDATION_ERROR', message: 'Complete contact and shipping address details are required before quoting.', recoverable: true, correlationId } });
+    const body = { email: contact.email, shippingAddress: checkoutAddress(shipping, contact.phone), billingAddress: checkoutAddress(req.body.billingAddress || shipping, contact.phone), shippingMethod: req.body.shippingMethodId, currency: 'INR' };
+    const response = await fetchImpl(`${config.baseUrl}/commerce/checkout/quotes`, { method: 'POST', headers, body: JSON.stringify(body) }); retainUpstreamCartCookie(req, res, response); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const data = (payload as Record<string, unknown>).data as Record<string, unknown>;
+    setPrivateCookie(req, res, QUOTE_INTEGRITY_COOKIE_NAME, JSON.stringify({ quoteId: data.id, checksum: data.checksum }), 900); res.status(201).json(mapCheckoutQuote(data, String(req.body.cartRevision), sessionId));
+  });
+  router.post('/orders', async (req, res) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const key = idempotencyKey(req) || String(req.body.idempotencyKey || ''); if (key.length < 8) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Idempotency key is required.', recoverable: false, correlationId } });
+    const sealed = parseCookies(req.headers.cookie)[QUOTE_INTEGRITY_COOKIE_NAME]; const integrityRaw = sealed && unsealPrivateValue(sealed); let integrity: Record<string, unknown> = {}; try { integrity = JSON.parse(integrityRaw || '{}'); } catch { /* invalid cookie */ }
+    if (integrity.quoteId !== req.body.quoteId || !integrity.checksum) return res.status(409).json({ error: { code: 'QUOTE_EXPIRED', message: 'The checkout quote is missing or expired. Recalculate before ordering.', recoverable: true, correlationId } });
+    const headers = { ...cartUpstreamHeaders(req, correlationId, config.tenantSlug), 'Idempotency-Key': key }; const response = await fetchImpl(`${config.baseUrl}/commerce/checkout/orders`, { method: 'POST', headers, body: JSON.stringify({ quoteId: req.body.quoteId, quoteChecksum: integrity.checksum, paymentMethod: req.body.paymentMethodCode === 'CASH_ON_DELIVERY' ? 'cod' : 'manual' }) }); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const data = (payload as Record<string, unknown>).data as Record<string, unknown>; const pricing = (data.pricing || {}) as Record<string, unknown>; const currency = String(data.currency || pricing.currency || 'INR');
+    res.status(201).json({ orderId: String(data.id || ''), orderReference: String(data.orderNumber || data.order_reference || data.id || ''), createdAt: String(data.createdAt || ''), idempotencyKey: key, quoteId: req.body.quoteId, orderStatus: data.status === 'confirmed' ? 'CONFIRMED' : 'PENDING_MERCHANT_VERIFICATION', paymentStatus: req.body.paymentMethodCode === 'CASH_ON_DELIVERY' ? 'COD_PENDING_COLLECTION_AT_DELIVERY' : 'UNPAID', paymentMethodCode: req.body.paymentMethodCode, paymentAction: { type: req.body.paymentMethodCode === 'CASH_ON_DELIVERY' ? 'COD_VERIFICATION_PLACEHOLDER' : 'PROVIDER_INTENT_PLACEHOLDER', summary: 'Order accepted by Kalp.', nextStepInstruction: 'Follow the order confirmation instructions.', intentReference: String(data.id || '') }, contact: req.body.contact, shippingAddress: req.body.shippingAddress, shippingMethod: { id: String(data.shippingMethod || req.body.shippingMethodId), title: String(data.shippingMethod || req.body.shippingMethodId), dispatchEstimate: 'Server calculated', transitEstimate: 'Server calculated', fee: money(pricing.shippingMinor, currency), eligible: true }, items: mapCart(data.items, 0, '').items, totals: { itemsSubtotal: money(pricing.subtotalMinor, currency), discountTotal: money(pricing.discountMinor, currency), shippingFee: money(pricing.shippingMinor, currency), taxTotal: money(pricing.taxMinor, currency), payableTotal: money(pricing.totalMinor || data.total_minor, currency) }, isDemoOrder: false, demoDisclaimer: '' });
+  });
 
   // Guest Order Lookup, Support & 3-Day Exchange endpoints
   router.post('/orders/lookup', (req, res) => respondUpstreamUnavailable(req, res));

@@ -190,6 +190,19 @@ export interface ServicePolicyStripSectionConfig {
   }>;
 }
 
+export interface CmsPublicBlockSectionConfig {
+  id: string;
+  type: 'cms-public-block';
+  enabled: boolean;
+  sourceKind: string;
+  supported: boolean;
+  eyebrow?: string;
+  headline?: string;
+  body?: string;
+  cta?: { label: string; href: string };
+  items: Array<{ title?: string; description?: string; value?: string }>;
+}
+
 export type HomePageSection =
   | HeroSectionConfig
   | CategorySpotlightSectionConfig
@@ -197,7 +210,8 @@ export type HomePageSection =
   | SeasonalCampaignSectionConfig
   | EditorialStoryBlockSectionConfig
   | CampaignBannerSlotSectionConfig
-  | ServicePolicyStripSectionConfig;
+  | ServicePolicyStripSectionConfig
+  | CmsPublicBlockSectionConfig;
 
 export interface PageManifest {
   schemaVersion: '1.0';

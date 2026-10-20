@@ -105,6 +105,10 @@ export function CheckoutPage() {
     async (overrideRevision?: string) => {
       const activeRevision = overrideRevision ?? cart?.revision;
       if (!activeRevision || !cart || cart.items.length === 0) return;
+      if (!contact.email || !contact.phone || !contact.fullName || !shippingAddress.recipientName || !shippingAddress.line1 || !shippingAddress.city || !shippingAddress.state || !shippingAddress.postalCode) {
+        setQuote(null);
+        return;
+      }
 
       const seq = ++quoteSeqRef.current;
       setQuoteLoading(true);
@@ -114,12 +118,9 @@ export function CheckoutPage() {
       try {
         const nextQuote = await connector.getCheckoutQuote({
           cartRevision: activeRevision,
-          shippingAddress: {
-            postalCode: shippingAddress.postalCode,
-            state: shippingAddress.state,
-            city: shippingAddress.city,
-            countryCode: 'IN',
-          },
+          contact,
+          shippingAddress,
+          billingAddress: billingSameAsShipping ? shippingAddress : billingAddress,
           shippingMethodId: selectedShippingMethodId,
         });
 
@@ -168,18 +169,25 @@ export function CheckoutPage() {
       shippingAddress.postalCode,
       shippingAddress.state,
       shippingAddress.city,
+      shippingAddress.line1,
+      shippingAddress.recipientName,
+      contact.email,
+      contact.phone,
+      contact.fullName,
+      billingSameAsShipping,
+      billingAddress,
       selectedShippingMethodId,
       selectedPaymentMethod,
       refreshCart,
     ]
   );
 
-  // Request quote when cart revision or 6-digit PIN / shipping method changes
+  // Request a server-authoritative quote only after the required customer and address fields exist.
   useEffect(() => {
     if (!orderResult && cart && cart.items.length > 0) {
       void requestCheckoutQuote(cart.revision);
     }
-  }, [cart?.revision, selectedShippingMethodId, shippingAddress.postalCode]);
+  }, [cart?.revision, selectedShippingMethodId, shippingAddress.postalCode, shippingAddress.line1, shippingAddress.recipientName, contact.email, contact.phone, contact.fullName]);
 
   // Client-side UX assistance timer checking whether the active quote has passed its expiresAt timestamp
   useEffect(() => {

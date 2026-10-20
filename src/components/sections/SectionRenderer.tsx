@@ -12,6 +12,7 @@ import { HeroSection } from './HeroSection';
 import { ProductCollectionSection } from './ProductCollectionSection';
 import { SeasonalCampaignSection } from './SeasonalCampaignSection';
 import { ServicePolicyStrip } from './ServicePolicyStrip';
+import { CmsPublicBlockSection } from './CmsPublicBlockSection';
 
 export function SectionRenderer({ sections }: { sections: HomePageSection[] }) {
   return (
@@ -34,6 +35,8 @@ export function SectionRenderer({ sections }: { sections: HomePageSection[] }) {
             return <CampaignBannerSlotSection key={section.id} config={section} />;
           case 'service-policy-strip':
             return <ServicePolicyStrip key={section.id} config={section} />;
+          case 'cms-public-block':
+            return <CmsPublicBlockSection key={section.id} config={section} />;
           default:
             return null;
         }

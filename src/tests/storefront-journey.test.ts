@@ -98,10 +98,10 @@ async function runTests() {
   );
   assert(
     connectedCaps.cartEnabled === true &&
-      connectedCaps.checkoutQuoteEnabled === false &&
+      connectedCaps.checkoutQuoteEnabled === true &&
       connectedCaps.customerAccountsEnabled === true &&
       connectedCaps.selfServeExchangeEnabled === false,
-    'Connected mode enables revision-safe cart and OTP accounts while keeping checkout and legacy exchange UI visibly gated'
+    'Connected mode enables revision-safe cart, checkout, and OTP accounts while keeping legacy exchange UI visibly gated'
   );
   assert(
     unavailableCaps.mode === 'unavailable' &&
@@ -345,6 +345,7 @@ async function runTests() {
     const url = String(input); upstreamCalls.push({ url, init });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (url.endsWith('/commerce/collections')) return json({ collections: [{ id: 'c1', slug: 'kurta-sets', name: 'Kurta Sets', description: 'Live' }] });
+    if (url.includes('/publishing/public/gayraa/site')) return json({ business_label: 'GAYRAA', page: { id: 'home-live', title: 'GAYRAA Home', blocks: [{ id: 'hero-live', kind: 'hero', eyebrow: 'Jaipur', headline: 'Live craft', body: 'Published copy', cta_label: 'Shop', cta_href: '/collections/all', items: [] }, { id: 'future-block', kind: 'video_story', headline: 'Future' }] } });
     if (url.includes('/commerce/products/slug/')) return json({ id: 'p1', slug: 'live-kurta', name: 'Live Kurta', price: 1299, currency: 'INR', stock: 2, variants: [] });
     if (url.includes('/commerce/products?')) return json({ data: [{ id: 'p1', slug: 'live-kurta', name: 'Live Kurta', price: 1299, currency: 'INR', stock: 2, variants: [] }], totalProducts: 1, page: 1, perPage: 24 });
     if (url.endsWith('/commerce/cart')) {
@@ -352,6 +353,8 @@ async function runTests() {
       headers.append('set-cookie', 'session_kp_gayraa=upstream-cart-session; Path=/; HttpOnly; SameSite=Lax');
       return new Response(JSON.stringify({ data: [{ cartItemId: 'line-1', productId: 'p1', variantId: 'v1', slug: 'live-kurta', name: 'Live Kurta', sku: 'LK-1', currency: 'INR', unitPriceMinor: 129900, quantity: 1, selectedOptions: { Size: 'M' } }], revision: init?.method === 'POST' ? 2 : 1 }), { status: 200, headers });
     }
+    if (url.endsWith('/commerce/checkout/quotes')) return json({ data: { id: 'quote-1', checksum: 'a'.repeat(64), createdAt: '2026-10-21T00:00:00Z', expiresAt: '2026-10-21T00:15:00Z', shippingMethod: 'standard', items: [{ cartItemId: 'line-1', productId: 'p1', variantId: 'v1', name: 'Live Kurta', currency: 'INR', unitPriceMinor: 129900, quantity: 1 }], pricing: { currency: 'INR', subtotalMinor: 129900, discountMinor: 0, shippingMinor: 0, taxMinor: 0, totalMinor: 129900 } } }, 201);
+    if (url.endsWith('/commerce/checkout/orders')) return json({ data: { id: 'order-live-1', orderNumber: 'GAY-LIVE-1', createdAt: '2026-10-21T00:01:00Z', status: 'confirmed', shippingMethod: 'standard', items: [{ cartItemId: 'line-1', productId: 'p1', variantId: 'v1', name: 'Live Kurta', currency: 'INR', unitPriceMinor: 129900, quantity: 1 }], pricing: { currency: 'INR', subtotalMinor: 129900, discountMinor: 0, shippingMinor: 0, taxMinor: 0, totalMinor: 129900 } } }, 201);
     if (url.endsWith('/orders/lookup-challenges')) return json({ data: { accepted: true, challengeId: 'challenge-123', expiresIn: 600 } }, 202);
     if (url.endsWith('/orders/lookup-verifications')) return json({ data: { proofToken: 'secret-proof', orderId: 'order-1', expiresAt: '2026-10-21T00:00:00Z' } });
     if (url.endsWith('/orders/order-1')) return json({ data: { orderId: 'order-1', orderReference: 'GAY-1' } });
@@ -379,6 +382,9 @@ async function runTests() {
   try {
     const collections = await fetch(`${adapterOrigin}/api/storefront/v1/collections`);
     assert(collections.status === 200 && ((await collections.json()) as unknown[]).length === 1, 'BFF maps live Kalp collections');
+    const home = await fetch(`${adapterOrigin}/api/storefront/v1/home`);
+    const homeBody = await home.json() as { isDemoManifest: boolean; sections: Array<{ sourceKind: string; supported: boolean }> };
+    assert(home.status === 200 && homeBody.isDemoManifest === false && homeBody.sections[0].supported === true && homeBody.sections[1].sourceKind === 'video_story' && homeBody.sections[1].supported === false, 'BFF projects supported CMS blocks and explicitly preserves unknown kinds');
     const product = await fetch(`${adapterOrigin}/api/storefront/v1/products/live-kurta`);
     assert((await product.json() as { isDemoFixture: boolean }).isDemoFixture === false, 'BFF maps live products without demo labels');
     const cartResponse = await fetch(`${adapterOrigin}/api/storefront/v1/cart`);
@@ -391,6 +397,15 @@ async function runTests() {
     const upstreamCartMutation = upstreamCalls.find((call) => call.url.endsWith('/commerce/cart') && call.init?.method === 'POST');
     const upstreamCartHeaders = upstreamCartMutation?.init?.headers as Record<string, string>;
     assert(Object.entries(upstreamCartHeaders).some(([key, value]) => key.toLowerCase() === 'cookie' && value.includes('session_kp_gayraa=')) && String(upstreamCartMutation?.init?.body).includes('"expectedRevision":1'), 'BFF restores server-held cart session and revision precondition upstream');
+    const quoteResponse = await fetch(`${adapterOrigin}/api/storefront/v1/checkout/quote`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: cartCookiePair }, body: JSON.stringify({ cartRevision: '2', contact: { fullName: 'Buyer Name', email: 'buyer@example.com', phone: '9999999999' }, shippingAddress: { recipientName: 'Buyer Name', line1: '1 Studio Road', city: 'Jaipur', state: 'Rajasthan', postalCode: '302029', countryCode: 'IN' }, shippingMethodId: 'standard' }) });
+    const quoteCookies = quoteResponse.headers.get('set-cookie') || '';
+    const quoteBody = await quoteResponse.json() as { quoteId: string; totals: { payableTotal: { amountMinor: number } } };
+    assert(quoteResponse.status === 201 && quoteBody.quoteId === 'quote-1' && quoteBody.totals.payableTotal.amountMinor === 129900 && !quoteCookies.includes('a'.repeat(64)), 'BFF maps authoritative quote while sealing checksum');
+    const quoteCookiePair = quoteCookies.match(/gayraa_quote_integrity=[^;]+/)?.[0] || '';
+    const orderResponse = await fetch(`${adapterOrigin}/api/storefront/v1/orders`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: `${cartCookiePair}; ${quoteCookiePair}` }, body: JSON.stringify({ idempotencyKey: 'order-live-test-1', quoteId: 'quote-1', paymentMethodCode: 'CASH_ON_DELIVERY', contact: { fullName: 'Buyer Name', email: 'buyer@example.com', phone: '9999999999' }, shippingAddress: { recipientName: 'Buyer Name', line1: '1 Studio Road', city: 'Jaipur', state: 'Rajasthan', postalCode: '302029', countryCode: 'IN' }, shippingMethodId: 'standard' }) });
+    assert(orderResponse.status === 201 && (await orderResponse.json() as { orderReference: string }).orderReference === 'GAY-LIVE-1', 'BFF creates idempotent order using server-held quote checksum');
+    const upstreamOrder = upstreamCalls.find((call) => call.url.endsWith('/commerce/checkout/orders'));
+    assert(String(upstreamOrder?.init?.body).includes('"quoteChecksum":"aaaaaaaa') && (upstreamOrder?.init?.headers as Record<string, string>)['Idempotency-Key'] === 'order-live-test-1', 'Checksum and idempotency reach Kalp only from the BFF');
     const challenge = await fetch(`${adapterOrigin}/api/storefront/v1/orders/lookup/challenges`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ orderReference: 'GAY-1', email: 'buyer@example.com' }) });
     assert(challenge.status === 202, 'BFF forwards order lookup challenge');
     const verification = await fetch(`${adapterOrigin}/api/storefront/v1/orders/lookup/verifications`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ challengeId: 'challenge-123', code: '123456' }) });
