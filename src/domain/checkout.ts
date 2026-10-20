@@ -58,6 +58,7 @@ export interface CheckoutQuoteInput {
   shippingAddress?: Partial<PostalAddress>;
   billingAddress?: Partial<PostalAddress>;
   shippingMethodId?: string;
+  idempotencyKey?: string;
 }
 
 export interface CheckoutQuote {
