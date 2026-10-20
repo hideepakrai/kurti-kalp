@@ -605,10 +605,12 @@ export class HttpStorefrontConnector implements StorefrontConnector {
     input: SupportInquiryInput,
     options?: ConnectorRequestOptions
   ): Promise<SupportInquiryResult> {
+    const idempotencyKey = input.idempotencyKey || `support-${globalThis.crypto.randomUUID()}`;
     return this.requestJson(
       '/support/inquiries',
       {
         method: 'POST',
+        headers: { 'Idempotency-Key': idempotencyKey },
         body: JSON.stringify(input),
       },
       options,

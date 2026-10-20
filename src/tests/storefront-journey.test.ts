@@ -97,6 +97,13 @@ async function runTests() {
     'Connected mode does not claim live Kalp connection prematurely'
   );
   assert(
+    connectedCaps.cartEnabled === false &&
+      connectedCaps.checkoutQuoteEnabled === false &&
+      connectedCaps.customerAccountsEnabled === false &&
+      connectedCaps.selfServeExchangeEnabled === false,
+    'Connected mode keeps contract-incompatible cart, checkout, OTP account, and legacy exchange UI visibly gated'
+  );
+  assert(
     unavailableCaps.mode === 'unavailable' &&
       !unavailableCaps.cartEnabled &&
       !unavailableCaps.searchEnabled,
@@ -357,6 +364,7 @@ async function runTests() {
     if (url.includes('/products/p1/reviews')) return json({ data: { productId: 'p1', aggregate: { count: 1, average: 5 }, items: [{ id: 'review-1', displayName: 'A', rating: 5, body: 'Excellent', verifiedPurchase: true, publishedAt: '2026-10-21T00:00:00Z' }] } });
     if (url.endsWith('/orders/order-1/exchange-eligibility')) return json({ data: { eligible: true, code: 'eligible' } });
     if (url.endsWith('/orders/order-1/exchange-requests')) return json({ data: { id: 'exchange-1', status: 'requested' } }, 201);
+    if (url.endsWith('/support-requests')) return json({ data: { id: 'support-1', status: 'received', createdAt: '2026-10-21T00:00:00Z' } }, 201);
     return json({ detail: 'not found' }, 404);
   } }));
   const adapterServer = http.createServer(adapterApp);
@@ -394,6 +402,11 @@ async function runTests() {
     assert(exchangeMissingIdempotency.status === 400, 'BFF requires caller-owned idempotency for exchange mutation');
     const exchangeRequest = await fetch(`${adapterOrigin}/api/storefront/v1/orders/order-1/exchange-requests`, { method: 'POST', headers: { 'content-type': 'application/json', cookie: proofCookiePair, 'idempotency-key': 'exchange-test-1' }, body: JSON.stringify({ orderLineId: 'line-1', quantity: 1, reason: 'size' }) });
     assert(exchangeRequest.status === 201, 'BFF forwards proof-bound idempotent exchange request');
+    const supportRequest = await fetch(`${adapterOrigin}/api/storefront/v1/support/inquiries`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': 'support-test-1' }, body: JSON.stringify({ fullName: 'Buyer', email: 'buyer@example.com', topic: 'GENERAL', message: 'Please help with garment sizing.' }) });
+    const supportBody = await supportRequest.json() as { inquiryReference: string; isDemoRecord: boolean };
+    assert(supportRequest.status === 201 && supportBody.inquiryReference === 'support-1' && supportBody.isDemoRecord === false, 'BFF maps idempotent live support request without fake records');
+    const supportCall = upstreamCalls.find((call) => call.url.endsWith('/support-requests'));
+    assert((supportCall?.init?.headers as Record<string, string>)['Idempotency-Key'] === 'support-test-1', 'BFF preserves support idempotency key');
     const customerMutationHeaders = upstreamCalls.find((call) => call.url.endsWith('/customer/orders'))?.init?.headers as Record<string, string>;
     assert(customerMutationHeaders.Cookie.includes('kalp_customer_session_') && !customerCookie.includes('upstream-session'), 'Upstream session material remains server-side');
     assert(upstreamCalls.every((call) => !String(call.init?.headers).includes('injected')), 'BFF constructs outbound headers server-side');

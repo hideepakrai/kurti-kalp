@@ -2,8 +2,8 @@
 
 **Current Milestone Status:**
 - **Stage A Frontend Prototype & Production-Ready Shell:** Implemented
-- **Same-Origin Storefront BFF (`/api/storefront/v1/*`):** Implemented (upstream Kalp stub returns honest `503 UPSTREAM_UNAVAILABLE`)
-- **Live Kalp Integration:** Partial Stage B — catalog reads and proof-based guest order lookup adapter are implemented; cart, checkout, customer accounts, writes, and homepage CMS remain explicitly unavailable.
+- **Same-Origin Storefront BFF (`/api/storefront/v1/*`):** Implemented with strict tenant, credential, proof, session, CSRF, and idempotency boundaries.
+- **Live Kalp Integration:** Partial Stage B — catalog, public reviews, guest proof, customer session/data mutations, support, and exchange contracts are mapped. Cart, checkout, and homepage CMS remain explicitly unavailable for the contract reasons below.
 
 ---
 
@@ -26,18 +26,20 @@
 | Config | `getStorefrontConfig()` | `GET /api/storefront/v1/config` | Verified GAYRAA config | Verified GAYRAA config |
 | Navigation | `getNavigation()` | `GET /api/storefront/v1/navigation` | Primary + capability-gated footer | Primary + capability-gated footer |
 | CMS Home | `getHomePage()` | `GET /api/storefront/v1/home` | Dynamic `PageManifest` slots | `503 UPSTREAM_UNAVAILABLE` |
-| Catalog | `getCollections()` / `getCollection()` / `searchProducts()` / `getProduct()` | `GET /api/storefront/v1/collections*`, `/search`, `/products/:slug` | Jaipur demo fixtures | `503 UPSTREAM_UNAVAILABLE` |
+| Catalog | `getCollections()` / `getCollection()` / `searchProducts()` / `getProduct()` | `GET /api/storefront/v1/collections*`, `/search`, `/products/:slug` | Jaipur demo fixtures | Mapped to verified Commerce reads |
 | Cart | `getCart()` / `addCartItem()` / `updateCartItem()` / `removeCartItem()` | `/api/storefront/v1/cart*` | Revision-checked in-memory bag | `503 UPSTREAM_UNAVAILABLE` |
 | Checkout | `getCheckoutQuote()` / `createOrder()` | `POST /api/storefront/v1/checkout/quote`, `/orders` | Minor-unit quote, expiry, idempotency | `503 UPSTREAM_UNAVAILABLE` |
 | Order Lookup | `lookupOrder()` | `POST /api/storefront/v1/orders/lookup` | Demo order reference lookup | `503 UPSTREAM_UNAVAILABLE` |
-| Support | `submitSupportInquiry()` | `POST /api/storefront/v1/support/inquiries` | Labelled demo inquiry record | `503 UPSTREAM_UNAVAILABLE` |
-| 3-Day Exchange | `checkExchangeEligibility()` / `submitExchangeRequest()` | `/api/storefront/v1/exchanges*` | Enforces 3-day size/defect policy | `503 UPSTREAM_UNAVAILABLE` |
-| Customer Auth | `getCustomerSession()` / `listCustomerOrders()` / `getCustomerOrder()` / `listCustomerAddresses()` / `listSavedItems()` | `/api/storefront/v1/customer/*` | Honest unauthenticated / capability-gated state | `503 UPSTREAM_UNAVAILABLE` |
-| Reviews | `listProductReviews()` | `GET /api/storefront/v1/products/:id/reviews` | Labelled demo review fixtures | `503 UPSTREAM_UNAVAILABLE` |
+| Support | `submitSupportInquiry()` | `POST /api/storefront/v1/support/inquiries` | Labelled demo inquiry record | Mapped; order-linked requests consume server-held proof and require idempotency |
+| 3-Day Exchange | precise optional proof methods | `/api/storefront/v1/orders/:id/exchange-*` | Enforces demo policy | Mapped; legacy UI routes stay unavailable because they omit order-line ID and quantity |
+| Customer Auth | OTP/session, orders, addresses, saved-item methods | `/api/storefront/v1/customer/*` | Honest unauthenticated / capability-gated state | Mapped at adapter level; UI gate remains closed pending OTP screens |
+| Reviews | `listProductReviews()` plus optional verified submit | `GET /api/storefront/v1/products/:id/reviews`, `POST /customer/reviews` | Labelled demo review fixtures | Public reads and verified submissions mapped |
 
 ## 3. Stage B Upstream Wiring Steps (When Official Kalp Contract Is Ready)
 
 1. Configure server-only environment variables (`KALP_UPSTREAM_BASE_URL`, `KALP_TENANT_ID`, `KALP_SERVER_API_CREDENTIAL`, and a dedicated `KALP_BFF_COOKIE_SECRET`) on the BFF host.
-2. Extend the existing server-to-server adapter beyond catalog and proof-based order lookup; do not replace unavailable responses until each contract is verified.
-3. Map cart, checkout quote, customer account, and remaining customer-care payloads to the domain contracts in `src/domain/*.ts`.
-4. Flip `liveKalpConnected: true` in `server/storefront-bff.ts` only after live upstream health checks pass.
+2. Add an upstream cart revision or conditional-write contract. Current `/commerce/cart` responses contain item arrays only, so the storefront's `expectedRevision` conflict guarantee cannot be implemented safely across BFF instances.
+3. Reconcile checkout quote timing. `/commerce/checkout/quotes` requires email, phone, recipient name, and full address, while the preserved UI requests a quote before those fields are complete. The upstream order request also requires `quoteChecksum`, which must remain server-authoritative.
+4. Publish a storefront-compatible typed home manifest, or define an approved deterministic mapping. `/publishing/public/{tenant}/site` currently returns generic `kind` blocks whose required fields do not match `PageManifest` sections (notably media and CTA variants).
+5. Add OTP challenge/verification screens before enabling connected customer-account capabilities. Add order line and quantity selection before enabling the legacy exchange UI.
+6. Flip `liveKalpConnected: true` only after live upstream health checks pass for the capabilities being advertised.

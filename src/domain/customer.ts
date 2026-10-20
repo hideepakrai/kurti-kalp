@@ -69,6 +69,7 @@ export interface ExchangeRequestInput extends ExchangeEligibilityInput {
 }
 
 export interface SupportInquiryInput {
+  idempotencyKey?: string;
   fullName: string;
   email: string;
   phone?: string;

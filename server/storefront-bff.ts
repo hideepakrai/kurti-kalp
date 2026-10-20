@@ -98,7 +98,7 @@ export function getKalpUpstreamStatus(): UpstreamKalpConfigStatus {
     upstreamConfigured: true,
     liveKalpConnected: false,
     reason:
-      'Kalp upstream stub: Official Kalp Business API adapter contract is pending Stage B implementation. Refusing to return mock data from /api/storefront/v1/*.',
+      'Kalp is partially connected. Catalog and customer-care contracts are mapped; cart, checkout, and typed homepage publishing remain unavailable until their contract gaps are resolved.',
   };
 }
 
