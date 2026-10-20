@@ -30,6 +30,7 @@ const FORBIDDEN_CLIENT_HEADERS = [
 const ORDER_PROOF_COOKIE_NAME = 'gayraa_order_proof';
 const CUSTOMER_SESSION_COOKIE_NAME = 'gayraa_customer_session';
 const CUSTOMER_CSRF_COOKIE_NAME = 'gayraa_customer_csrf';
+const CART_SESSION_COOKIE_NAME = 'gayraa_cart_session';
 
 export interface StorefrontBffOptions {
   fetchImpl?: typeof fetch;
@@ -180,6 +181,32 @@ function extractUpstreamCustomerCookies(response: globalThis.Response): { sessio
   const session = pairs.find((pair) => pair.startsWith('kalp_customer_session_'));
   const csrf = pairs.find((pair) => pair.startsWith('kalp_customer_csrf_'));
   return session && csrf ? { session, csrf } : null;
+}
+
+function extractUpstreamCartCookie(response: globalThis.Response): string | null {
+  const pair = responseSetCookies(response).flatMap((header) => header.split(/,(?=\s*[^;,]+=)/)).map((header) => header.split(';', 1)[0].trim()).find((value) => value.startsWith('session_'));
+  return pair || null;
+}
+
+function cartUpstreamHeaders(req: Request, correlationId: string, tenantSlug: string): Record<string, string> {
+  const sealed = parseCookies(req.headers.cookie)[CART_SESSION_COOKIE_NAME];
+  const upstreamCookie = sealed && unsealPrivateValue(sealed);
+  return { ...upstreamHeaders(correlationId), 'X-Tenant-Slug': tenantSlug, ...(upstreamCookie ? { Cookie: upstreamCookie } : {}) };
+}
+
+function retainUpstreamCartCookie(req: Request, res: Response, response: globalThis.Response): void {
+  const value = extractUpstreamCartCookie(response); if (value) setPrivateCookie(req, res, CART_SESSION_COOKIE_NAME, value, 2592000);
+}
+
+function mapCart(itemsValue: unknown, revisionValue: unknown, sessionId: string) {
+  const rows = Array.isArray(itemsValue) ? itemsValue as Record<string, unknown>[] : [];
+  const currency = String(rows[0]?.currency || 'INR');
+  const items = rows.map((row) => {
+    const quantity = Number(row.quantity || 0), unitMinor = Number(row.unitPriceMinor || 0), title = String(row.name || 'Catalog item');
+    return { lineItemId: String(row.cartItemId || ''), productId: String(row.productId || ''), productSlug: String(row.slug || ''), productTitle: title, variantId: String(row.variantId || ''), sku: String(row.sku || ''), selectedOptions: (row.selectedOptions || {}) as Record<string, string>, quantity, maxAllowedQuantity: Number(row.availableStock || 99), unitPrice: money(unitMinor, currency), lineSubtotal: money(unitMinor * quantity, currency), image: { id: `${row.productId || 'item'}-cart`, url: String(row.image || ''), alt: title, width: 300, height: 400, aspectRatio: '3:4', isDemoFixture: false }, availability: 'IN_STOCK', setSummary: '', isDemoFixture: false };
+  });
+  const subtotal = items.reduce((sum, item) => sum + item.lineSubtotal.amountMinor, 0);
+  return { id: sessionId, revision: String(revisionValue || 0), currency, itemCount: items.reduce((sum, item) => sum + item.quantity, 0), items, totals: { subtotal: money(subtotal, currency), discountTotal: money(0, currency), payableSubtotal: money(subtotal, currency), estimatedShippingNote: 'Calculated from the server-authoritative checkout quote.', taxIncludedNote: 'Taxes are calculated at checkout.' }, updatedAt: new Date().toISOString() };
 }
 
 function customerUpstreamHeaders(req: Request, correlationId: string, mutation = false): Record<string, string> | null {
@@ -363,10 +390,15 @@ export function createStorefrontBffRouter(options: StorefrontBffOptions = {}): R
   });
 
   // Cart & Checkout endpoints
-  router.get('/cart', (req, res) => respondUpstreamUnavailable(req, res));
-  router.post('/cart/items', (req, res) => respondUpstreamUnavailable(req, res));
-  router.patch('/cart/items/:lineItemId', (req, res) => respondUpstreamUnavailable(req, res));
-  router.delete('/cart/items/:lineItemId', (req, res) => respondUpstreamUnavailable(req, res));
+  const cartRequest = (method: string, body: (req: Request) => unknown, query: (req: Request) => string = () => '') => async (req: Request, res: Response) => {
+    const config = upstreamConfig(); if (!config) return respondUpstreamUnavailable(req, res); const sessionId = ensureSessionCookie(req, res); const correlationId = String(res.getHeader('X-Correlation-Id')); const headers = cartUpstreamHeaders(req, correlationId, config.tenantSlug);
+    const response = await fetchImpl(`${config.baseUrl}/commerce/cart${query(req)}`, { method, headers, ...(method === 'GET' ? {} : { body: JSON.stringify(body(req)) }) }); retainUpstreamCartCookie(req, res, response); const payload = await readJson(response); if (!response.ok) return proxyError(res, response, payload, correlationId); const envelope = payload as Record<string, unknown>;
+    res.json(mapCart(envelope.data, envelope.revision, sessionId));
+  };
+  router.get('/cart', cartRequest('GET', () => null));
+  router.post('/cart/items', cartRequest('POST', (req) => ({ productId: req.body.productId, variantId: req.body.variantId, quantity: req.body.quantity, expectedRevision: Number(req.body.expectedRevision || 0) })));
+  router.patch('/cart/items/:lineItemId', cartRequest('PUT', (req) => ({ cartItemId: req.params.lineItemId, quantity: req.body.quantity, expectedRevision: Number(req.body.expectedRevision) })));
+  router.delete('/cart/items/:lineItemId', cartRequest('DELETE', () => null, (req) => `?cartItemId=${encodeURIComponent(req.params.lineItemId)}&expectedRevision=${encodeURIComponent(String(req.query.expectedRevision || ''))}`));
   router.post('/checkout/quote', (req, res) => respondUpstreamUnavailable(req, res));
   router.post('/orders', (req, res) => respondUpstreamUnavailable(req, res));
 
